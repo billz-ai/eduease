@@ -175,7 +175,7 @@ class RealtimeSyncBroker:
             return "reviews"
         if "/teachers" in p:
             return "teachers"
-        if "/leaves" in p:
+        if "/leaves" in p or "/leave-workflow" in p:
             return "leaves"
         if "/attendance" in p:
             return "attendance"
@@ -1363,6 +1363,103 @@ def get_institution_faculty_labels(education_level: str) -> dict:
     }
 
 
+
+
+DEFAULT_SPECIAL_LEAVE_TYPES = ["MEDICAL", "MATERNITY", "EMERGENCY", "SPECIAL", "DUTY_OD"]
+
+APPROVER_BUCKET_KEYS = (
+    "hod_approvers",
+    "mentor_approvers",
+    "dean_approvers",
+    "reporting_mgr_hr_approvers",
+    "authorized_mgmt_approvers",
+    "trust_body_approvers",
+    "sub_coordinator_approvers",
+)
+
+
+def default_leave_workflow_config(education_level: str = "K10_SCHOOL") -> dict:
+    """Return institution-type-specific leave approval workflow defaults."""
+    el = str(education_level or "K10_SCHOOL").strip().upper()
+    is_college = el in ("PU_COLLEGE", "DEGREE_COLLEGE", "COMPOSITE")
+    return {
+        "institution_mode": el if el in ALLOWED_EDUCATION_LEVELS else "K10_SCHOOL",
+        "auto_detect_institution": True,
+        "extended_days_threshold": 3,
+        "special_leave_types": list(DEFAULT_SPECIAL_LEAVE_TYPES),
+        "pu_require_parent_confirmation": True if el in ("PU_COLLEGE", "COMPOSITE") else False,
+        "strict_no_self_approval": True,
+        "approver_assignments": {k: [] for k in APPROVER_BUCKET_KEYS},
+        "route_overrides": {
+            "lecturer": {"escalate_extended": True, "escalate_special": True},
+            "hod": {"enabled": True},
+            "vice_principal": {"enabled": True},
+            "principal": {"enabled": True},
+            "mgmt_admin_staff": {"two_step": True},
+            "pu_student": {"require_parent_confirmation": True, "escalate_extended": True},
+            "degree_student": {"escalate_extended": True, "escalate_special": True},
+        } if is_college else {
+            "student": {"escalate_extended": True},
+            "teacher": {"escalate_extended": True},
+            "mgmt_staff": {"escalate_extended": True},
+        },
+    }
+
+
+def _sanitize_approver_ref_list(raw) -> list[str]:
+    """Sanitize assigned approver refs of form 'teacher:<id>' or 'mgmt:<id>'."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for item in raw:
+        s = str(item or "").strip().lower()
+        if re.fullmatch(r"(?:teacher|mgmt):\d+", s) and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out[:60]
+
+
+def normalize_leave_workflow_config(raw: Optional[dict], education_level: str = "K10_SCHOOL") -> dict:
+    """Return complete, sanitized leave_workflow_config tailored to the institution's detected education_level."""
+    base = default_leave_workflow_config(education_level)
+    src = raw if isinstance(raw, dict) else {}
+
+    try:
+        thr = int(src.get("extended_days_threshold", base["extended_days_threshold"]))
+    except (TypeError, ValueError):
+        thr = 3
+    base["extended_days_threshold"] = max(1, min(30, thr))
+
+    raw_spec = src.get("special_leave_types")
+    if isinstance(raw_spec, list):
+        valid_spec = [
+            str(x).strip().upper()
+            for x in raw_spec
+            if str(x).strip().upper() in ("CASUAL", "SICK", "MEDICAL", "HALF_DAY", "EXAM", "EARNED", "MATERNITY", "EMERGENCY", "SPECIAL", "DUTY_OD", "OTHER")
+        ]
+        base["special_leave_types"] = list(dict.fromkeys(valid_spec))
+
+    if "pu_require_parent_confirmation" in src:
+        base["pu_require_parent_confirmation"] = bool(src.get("pu_require_parent_confirmation"))
+
+    raw_assign = src.get("approver_assignments") if isinstance(src.get("approver_assignments"), dict) else {}
+    for k in APPROVER_BUCKET_KEYS:
+        base["approver_assignments"][k] = _sanitize_approver_ref_list(raw_assign.get(k))
+
+    raw_ro = src.get("route_overrides") if isinstance(src.get("route_overrides"), dict) else {}
+    for rk, rv in base["route_overrides"].items():
+        if isinstance(raw_ro.get(rk), dict):
+            merged = dict(rv)
+            for fk, fv in raw_ro[rk].items():
+                if fk in merged and isinstance(merged[fk], bool):
+                    merged[fk] = bool(fv)
+            base["route_overrides"][rk] = merged
+
+    base["strict_no_self_approval"] = True
+    return base
+
+
 COLLEGE_FEATURE_KEYS = ("pu_college", "degree_college", "college_academics", "college_compliance")
 
 
@@ -2159,6 +2256,7 @@ def serialize_school_row(row, stats: Optional[dict] = None):
     )
     d["education_level"] = el if el in ALLOWED_EDUCATION_LEVELS else "K10_SCHOOL"
     d.update(get_institution_faculty_labels(d["education_level"]))
+    d["leave_workflow_config"] = normalize_leave_workflow_config(d.get("leave_workflow_config"), d["education_level"])
     if stats is not None:
         d["stats"] = stats
     return d
@@ -2286,6 +2384,8 @@ def sanitize_teacher_row(row, allow_photo: bool = False):
     d["is_primary_teacher"] = bool(d.get("is_primary_teacher"))
     d["is_subject_teacher"] = True if d.get("is_subject_teacher") is None else bool(d.get("is_subject_teacher"))
     d["is_sub_coordinator"] = bool(d.get("is_sub_coordinator"))
+    d["is_hod"] = bool(d.get("is_hod"))
+    d["department"] = d.get("department") or ""
     raw_photo = (d.get("photo_data") or "").strip()
     d["has_photo"] = bool(raw_photo)
     d["photo_data"] = raw_photo if allow_photo else ""
@@ -2765,6 +2865,7 @@ def _run_init_db_once(cur):
         _ensure_column(cur, "schools", "feature_access", "JSONB;")
         _ensure_column(cur, "schools", "ui_preferences", "JSONB;")
         _ensure_column(cur, "schools", "education_level", "VARCHAR(30) DEFAULT 'K10_SCHOOL'")
+        _ensure_column(cur, "schools", "leave_workflow_config", "JSONB;")
         _ensure_column(cur, "schools", "created_at", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP;")
 
         cur.execute("SELECT COUNT(*) AS cnt FROM schools;")
@@ -3187,6 +3288,8 @@ def _run_init_db_once(cur):
         _ensure_column(cur, "teachers", "is_primary_teacher", "BOOLEAN DEFAULT FALSE;")
         _ensure_column(cur, "teachers", "is_subject_teacher", "BOOLEAN DEFAULT TRUE")
         _ensure_column(cur, "teachers", "is_sub_coordinator", "BOOLEAN DEFAULT FALSE")
+        _ensure_column(cur, "teachers", "is_hod", "BOOLEAN DEFAULT FALSE")
+        _ensure_column(cur, "teachers", "department", "VARCHAR(100) DEFAULT ''")
         _ensure_column(cur, "teachers", "experience_years", "VARCHAR(30) DEFAULT '';")
         _ensure_column(cur, "teachers", "education", "VARCHAR(160) DEFAULT '';")
         _ensure_column(cur, "teachers", "email", "VARCHAR(140) DEFAULT '';")
@@ -3341,6 +3444,10 @@ def _run_init_db_once(cur):
         _ensure_column(cur, "leave_requests", "l2_action", "VARCHAR(30) NOT NULL DEFAULT ''")
         _ensure_column(cur, "leave_requests", "l2_remarks", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(cur, "leave_requests", "l2_at", "VARCHAR(40) NOT NULL DEFAULT ''")
+        _ensure_column(cur, "leave_requests", "requester_category", "VARCHAR(40) NOT NULL DEFAULT ''")
+        _ensure_column(cur, "leave_requests", "parent_confirmed", "BOOLEAN NOT NULL DEFAULT FALSE")
+        _ensure_column(cur, "leave_requests", "parent_contact_name", "VARCHAR(120) NOT NULL DEFAULT ''")
+        _ensure_column(cur, "leave_requests", "parent_contact_phone", "VARCHAR(25) NOT NULL DEFAULT ''")
         cur.execute(
             "CREATE INDEX IF NOT EXISTS leave_requests_school_status_idx "
             "ON leave_requests (school_id, status, created_at DESC);"
@@ -3747,6 +3854,8 @@ class TeacherCreate(BaseModel):
     is_primary_teacher: bool = False
     is_subject_teacher: bool = True
     is_sub_coordinator: bool = False
+    is_hod: bool = False
+    department: Optional[str] = ""
     experience_years: Optional[str] = ""
     education: Optional[str] = ""
     email: Optional[str] = ""
@@ -3769,6 +3878,8 @@ class TeacherUpdate(BaseModel):
     is_primary_teacher: Optional[bool] = None
     is_subject_teacher: Optional[bool] = None
     is_sub_coordinator: Optional[bool] = None
+    is_hod: Optional[bool] = None
+    department: Optional[str] = None
     experience_years: Optional[str] = None
     education: Optional[str] = None
     email: Optional[str] = None
@@ -4080,6 +4191,9 @@ class LeaveRequestCreate(BaseModel):
     substitute_teacher_name: Optional[str] = ""
     handover_to: Optional[str] = ""
     attachment_note: Optional[str] = ""
+    parent_confirmed: Optional[bool] = False
+    parent_contact_name: Optional[str] = ""
+    parent_contact_phone: Optional[str] = ""
 
 
 class LeaveActionPayload(BaseModel):
@@ -4087,6 +4201,17 @@ class LeaveActionPayload(BaseModel):
     remarks: Optional[str] = ""
     substitute_teacher_id: Optional[int] = None
     substitute_teacher_name: Optional[str] = None
+    parent_confirmed: Optional[bool] = None
+    parent_contact_name: Optional[str] = None
+    parent_contact_phone: Optional[str] = None
+
+
+class LeaveWorkflowConfigUpdate(BaseModel):
+    extended_days_threshold: Optional[int] = 3
+    special_leave_types: Optional[List[str]] = None
+    pu_require_parent_confirmation: Optional[bool] = True
+    approver_assignments: Optional[dict] = None
+    route_overrides: Optional[dict] = None
 
 
 class TeacherScheduleSlotUpsert(BaseModel):
@@ -11342,16 +11467,16 @@ def create_teacher(
             """
             INSERT INTO teachers (
                 school_id, emp_code, full_name, subject, assigned_classes, phone, status,
-                primary_class_section, is_primary_teacher, is_subject_teacher, is_sub_coordinator, experience_years,
+                primary_class_section, is_primary_teacher, is_subject_teacher, is_sub_coordinator, is_hod, department, experience_years,
                 education, email, alt_phone, dob, joining_date, address, emergency_contact, login_pin, photo_data
             )
-            VALUES (%s,%s,%s,%s,%s,%s,'PRESENT',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            VALUES (%s,%s,%s,%s,%s,%s,'PRESENT',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             RETURNING *;
             """,
             (
                 sid, emp_code, full_name, subject, assigned_classes, phone,
                 primary_class_section, bool(payload.is_primary_teacher), bool(payload.is_subject_teacher), bool(payload.is_sub_coordinator),
-                experience_years, education, email, alt_phone, dob, joining_date, address,
+                bool(payload.is_hod), clean_text(payload.department, 100), experience_years, education, email, alt_phone, dob, joining_date, address,
                 emergency_contact, login_pin, photo,
             ),
         )
@@ -11599,7 +11724,7 @@ def update_teacher(
     sets, values = [], []
     text_limits = {
         "emp_code": 20, "full_name": 120, "subject": 100, "assigned_classes": 120,
-        "primary_class_section": 40, "experience_years": 30, "education": 160,
+        "primary_class_section": 40, "department": 100, "experience_years": 30, "education": 160,
         "email": 140, "joining_date": 20, "emergency_contact": 120, "login_pin": 20,
     }
     for col, lim in text_limits.items():
@@ -11609,7 +11734,7 @@ def update_teacher(
                 raise HTTPException(status_code=400, detail="Teacher full name is required")
             sets.append(f"{col} = %s")
             values.append(val)
-    for bcol in ("is_primary_teacher", "is_subject_teacher", "is_sub_coordinator"):
+    for bcol in ("is_primary_teacher", "is_subject_teacher", "is_sub_coordinator", "is_hod"):
         if bcol in data and data[bcol] is not None:
             sets.append(f"{bcol} = %s")
             values.append(bool(data[bcol]))
@@ -12582,18 +12707,24 @@ def run_due_calendar_reminders(school_id: Optional[int] = None, grade: Optional[
 
 # ---------- Hierarchical Leave Management (Student -> Teacher -> HR/Mgmt -> VP -> Principal -> Main Admin) ----------
 
-ALLOWED_LEAVE_TYPES = ("CASUAL", "SICK", "MEDICAL", "HALF_DAY", "EXAM", "EARNED", "MATERNITY", "EMERGENCY", "OTHER")
+ALLOWED_LEAVE_TYPES = (
+    "CASUAL", "SICK", "MEDICAL", "HALF_DAY", "EXAM", "EARNED",
+    "MATERNITY", "EMERGENCY", "SPECIAL", "DUTY_OD", "OTHER",
+)
 STAFF_ANNUAL_QUOTA = {"CASUAL": 12.0, "SICK": 10.0, "MEDICAL": 15.0, "EARNED": 15.0}
 
 
 def _classify_management_tier(designation: Optional[str]) -> str:
     """
-    Classify a school management_members designation into strict approval tiers:
+    Classify a management_members designation into strict approval tiers:
+      - TRUST_BODY:      Trust, Trustee, Governing Body, Chairman, Chairperson, President, Secretary, Correspondent, Director, Board Member, Management Representative
       - VICE_PRINCIPAL:  Vice Principal, Vice-Principal, VP, Assistant Principal, Deputy Principal
-      - PRINCIPAL:       Principal, Headmaster, Headmistress, Head of School, Director, Correspondent, Chairman, Trustee
-      - HR:              HR, HR Staff, HR Manager, HR Executive, Human Resources, People Operations
-      - SUB_COORDINATOR: Sub-Coordinator, Sub Coordinator, Subject Coordinator, Academic Coordinator, Coordinator
-      - MGMT_STAFF:      Admin Officer, Office Manager, Accountant, Admissions, Clerk, Management Staff, etc.
+      - PRINCIPAL:       Principal, Headmaster, Headmistress, Head of School, Head of Institution
+      - DEAN:            Dean, Associate Dean, Academic Dean
+      - HOD:             HOD, Head of Department, Dept Head
+      - HR:              HR, HR Manager, Human Resources, Reporting Manager, People Operations
+      - SUB_COORDINATOR: Sub-Coordinator, Subject Coordinator, Academic Coordinator, Coordinator
+      - MGMT_STAFF:      Admin Officer, Office Manager, Accountant, Admissions, Superintendent, Clerk, Administrative Staff
     """
     d = " ".join(str(designation or "").strip().lower().split())
     if not d:
@@ -12609,12 +12740,23 @@ def _classify_management_tier(designation: Optional[str]) -> str:
         or re.search(r"\bvp\b", d)
     ):
         return "VICE_PRINCIPAL"
-    if any(k in d for k in ("principal", "headmaster", "headmistress", "head of school", "director", "correspondent", "chairman", "trustee")):
+    if any(k in d for k in (
+        "trust", "trustee", "governing body", "governing council", "chairman", "chairperson",
+        "president", "secretary", "correspondent", "director", "board member", "management rep",
+        "authorized management", "managing committee",
+    )):
+        return "TRUST_BODY"
+    if any(k in d for k in ("principal", "headmaster", "headmistress", "head of school", "head of institution")):
         return "PRINCIPAL"
+    if re.search(r"\bdean\b", d):
+        return "DEAN"
+    if re.search(r"\bhod\b", d) or "head of department" in d or "dept head" in d or "department head" in d:
+        return "HOD"
     if (
         d == "hr"
         or re.search(r"\bhr\b", d)
         or "human resource" in d
+        or "reporting manager" in d
         or "people ops" in d
         or "people operations" in d
     ):
@@ -12640,10 +12782,10 @@ def _resolve_management_actor(cur, session: dict, school_id: Optional[int]):
     mid = session.get("subject_id") or meta.get("management_member_id")
     mg = None
     if mid:
-        cur.execute("SELECT id, full_name, designation FROM management_members WHERE id = %s LIMIT 1;", (mid,))
+        cur.execute("SELECT id, full_name, designation, email, phone FROM management_members WHERE id = %s LIMIT 1;", (mid,))
         mg = cur.fetchone()
     if not mg and school_id is not None:
-        cur.execute("SELECT id, full_name, designation FROM management_members WHERE school_id = %s ORDER BY id ASC LIMIT 1;", (school_id,))
+        cur.execute("SELECT id, full_name, designation, email, phone FROM management_members WHERE school_id = %s ORDER BY id ASC LIMIT 1;", (school_id,))
         mg = cur.fetchone()
     if mg:
         desig = mg.get("designation") or "Principal"
@@ -12653,7 +12795,7 @@ def _resolve_management_actor(cur, session: dict, school_id: Optional[int]):
 
 
 def _resolve_teacher_actor(cur, session: dict):
-    """Resolve live teacher row for a teacher session."""
+    """Resolve live teacher/lecturer row for a teacher session."""
     if session.get("role") != "teacher":
         return None
     tid = session.get("subject_id") or (session.get("meta") or {}).get("teacher_id")
@@ -12661,7 +12803,8 @@ def _resolve_teacher_actor(cur, session: dict):
         return None
     cur.execute(
         "SELECT id, school_id, full_name, subject, assigned_classes, primary_class_section, "
-        "is_primary_teacher, COALESCE(is_sub_coordinator, FALSE) AS is_sub_coordinator "
+        "is_primary_teacher, COALESCE(is_sub_coordinator, FALSE) AS is_sub_coordinator, "
+        "COALESCE(is_hod, FALSE) AS is_hod, COALESCE(department, '') AS department, email, phone "
         "FROM teachers WHERE id = %s LIMIT 1;",
         (int(tid),),
     )
@@ -12704,46 +12847,191 @@ def _compute_leave_days(start_str: str, end_str: str, leave_type: str) -> float:
     return float(span)
 
 
-def _determine_leave_hierarchy(applicant_role: str, leave_type: str, total_days: float, applicant_designation: str = ""):
-    """
-    Strict School Leave Approval Hierarchy (Self-approval is ALWAYS prohibited):
-      - Management Staff (and Sub-Coordinator applying for self):
-          * <= 3 days (incl. single-day): L1_HR (HR approval -> APPROVED)
-          * > 3 days (4+ days):           L1_HR (HR approval & forward) -> L2_PRINCIPAL_VP (Principal / Vice-Principal 2nd approval)
-      - HR Staff:
-          * Any duration:                 L2_PRINCIPAL_VP (Principal / Vice-Principal approval -> APPROVED)
-      - Teachers:
-          * <= 3 days (incl. single-day): L1_SUB_COORDINATOR (Sub-Coordinator approves & forwards) -> L2_HR (HR approval -> APPROVED)
-          * > 3 days (4+ days):           L1_SUB_COORDINATOR -> L2_HR -> L3_PRINCIPAL_VP (Principal / Vice-Principal 2nd approval)
-      - Students:
-          * <= 3 days (incl. single-day): L1_CLASS_TEACHER (Class Teacher approval -> APPROVED)
-          * > 3 days (4+ days):           L1_CLASS_TEACHER (Class Teacher approves & forwards) -> L2_PRINCIPAL_VP (Principal / Vice-Principal)
-      - Principal:
-          * Any duration:                 L2_VICE_PRINCIPAL (Vice-Principal approves; Principal cannot self-approve)
-      - Vice-Principal:
-          * Any duration:                 L2_PRINCIPAL (Principal approves; Vice-Principal cannot self-approve)
-    """
-    over_three_days = float(total_days or 0) > 3.0
+def _get_school_leave_context(cur, school_id: int) -> tuple[str, dict]:
+    """Resolve live inferred education_level and normalized leave_workflow_config for a school/college."""
+    cur.execute("SELECT id, name, short_name, education_level, feature_access, leave_workflow_config FROM schools WHERE id = %s;", (school_id,))
+    sc = cur.fetchone()
+    if not sc:
+        return "K10_SCHOOL", default_leave_workflow_config("K10_SCHOOL")
+    fa = normalize_feature_access(sc.get("feature_access"))
+    el = infer_education_level(
+        sc.get("name") or "",
+        sc.get("short_name") or "",
+        explicit_level=sc.get("education_level"),
+        feature_access=fa,
+        allow_explicit_k10=True,
+    )
+    cfg = normalize_leave_workflow_config(sc.get("leave_workflow_config"), el)
+    return el, cfg
+
+
+def _detect_student_program_level(cur, school_id: int, grade: str, education_level: str) -> str:
+    """Detect whether a student belongs to K10 ('SCHOOL'), PU ('PU'), or Degree ('DEGREE')."""
+    el = str(education_level or "K10_SCHOOL").upper()
+    if el == "PU_COLLEGE":
+        return "PU"
+    if el == "DEGREE_COLLEGE":
+        return "DEGREE"
+    if el == "K10_SCHOOL":
+        return "SCHOOL"
+    # COMPOSITE campus: inspect class metadata
+    g = (grade or "").strip()
+    if g:
+        cur.execute("SELECT program_level, grade_num FROM classes WHERE school_id = %s AND LOWER(label) = LOWER(%s) LIMIT 1;", (school_id, g))
+        crow = cur.fetchone()
+        if crow:
+            pl = str(crow.get("program_level") or "").upper()
+            if pl in ("PU", "DEGREE", "SCHOOL"):
+                return pl
+            gnum = int(crow.get("grade_num") or 0)
+            if gnum in (11, 12):
+                return "PU"
+            if gnum >= 13:
+                return "DEGREE"
+        if re.search(r"\b(1st|2nd)\s*puc\b|\bpuc\b", g, re.I):
+            return "PU"
+        if re.search(r"\b(sem|b\.?sc|b\.?com|bca|bba|b\.?a\.?|b\.?tech|b\.?e\.?)\b", g, re.I):
+            return "DEGREE"
+    return "SCHOOL"
+
+
+def _is_teacher_hod(teacher_row: Optional[dict], wf_cfg: dict) -> bool:
+    if not teacher_row:
+        return False
+    if bool(teacher_row.get("is_hod")):
+        return True
+    ref = f"teacher:{teacher_row['id']}"
+    if ref in (wf_cfg.get("approver_assignments") or {}).get("hod_approvers", []):
+        return True
+    subj = str(teacher_row.get("subject") or "").lower()
+    if re.search(r"\bhod\b", subj) or "head of department" in subj:
+        return True
+    return False
+
+
+def _determine_requester_category(
+    applicant_role: str,
+    applicant_designation: str,
+    education_level: str,
+    student_prog_level: str = "SCHOOL",
+    is_hod_teacher: bool = False,
+) -> str:
+    el = str(education_level or "K10_SCHOOL").upper()
+    is_col = el in ("PU_COLLEGE", "DEGREE_COLLEGE", "COMPOSITE")
 
     if applicant_role == "student":
-        return "L1_CLASS_TEACHER", over_three_days
+        if student_prog_level == "PU":
+            return "PU_STUDENT"
+        if student_prog_level == "DEGREE":
+            return "DEGREE_STUDENT"
+        return "SCHOOL_STUDENT"
 
     if applicant_role == "teacher":
-        return "L1_SUB_COORDINATOR", over_three_days
+        if is_col:
+            return "HOD" if is_hod_teacher else "LECTURER"
+        return "SCHOOL_TEACHER"
 
+    # management role
     tier = _classify_management_tier(applicant_designation)
-    if tier == "PRINCIPAL":
-        return "L2_VICE_PRINCIPAL", False
-    if tier == "VICE_PRINCIPAL":
-        return "L2_PRINCIPAL", False
-    if tier == "HR":
-        return "L2_PRINCIPAL_VP", False
-    # MGMT_STAFF or SUB_COORDINATOR applying for leave
-    return "L1_HR", over_three_days
+    if is_col:
+        if tier == "PRINCIPAL":
+            return "PRINCIPAL"
+        if tier == "VICE_PRINCIPAL":
+            return "VICE_PRINCIPAL"
+        if tier == "HOD":
+            return "HOD"
+        return "MGMT_ADMIN_STAFF"
+    else:
+        if tier == "PRINCIPAL":
+            return "SCHOOL_PRINCIPAL"
+        if tier == "VICE_PRINCIPAL":
+            return "SCHOOL_VP"
+        if tier == "HR":
+            return "SCHOOL_HR"
+        return "SCHOOL_MGMT_STAFF"
+
+
+def _determine_leave_hierarchy(
+    applicant_role: str,
+    leave_type: str,
+    total_days: float,
+    applicant_designation: str = "",
+    education_level: str = "K10_SCHOOL",
+    wf_cfg: Optional[dict] = None,
+    student_prog_level: str = "SCHOOL",
+    is_hod_teacher: bool = False,
+) -> tuple[str, bool, str]:
+    """
+    Returns (initial_stage, requires_escalation, requester_category).
+    Applies institution-specific leave hierarchies automatically:
+      - PU & Degree Colleges (exact routes from policy table):
+          * Lecturer: HOD; escalate extended or special leave -> Principal or Vice-Principal
+          * HOD: Principal or Vice-Principal
+          * Vice-Principal: Principal or Authorized Management Member
+          * Principal: Management, Trust, or Governing Body
+          * Management / Admin Staff: Reporting Manager or HR -> Authorized Management Member
+          * PU Student: Parent/Guardian request/confirmation -> Class Teacher or Mentor; escalate extended -> HOD or Principal
+          * Degree Student: Student request -> Faculty Mentor/Advisor or HOD; escalate extended or special -> Principal or Dean
+      - K-10 Schools:
+          * Standard K-10 hierarchy preserved cleanly.
+    """
+    cfg = wf_cfg or default_leave_workflow_config(education_level)
+    thr = float(cfg.get("extended_days_threshold", 3))
+    spec_types = {str(x).upper() for x in (cfg.get("special_leave_types") or DEFAULT_SPECIAL_LEAVE_TYPES)}
+    is_extended = float(total_days or 0) > thr
+    is_special = str(leave_type or "").strip().upper() in spec_types
+    ro = cfg.get("route_overrides") or {}
+
+    req_cat = _determine_requester_category(
+        applicant_role, applicant_designation, education_level,
+        student_prog_level=student_prog_level, is_hod_teacher=is_hod_teacher,
+    )
+
+    # --- PU & DEGREE COLLEGE ROUTES ---
+    if req_cat == "LECTURER":
+        r_cfg = ro.get("lecturer") or {}
+        esc = (is_extended and r_cfg.get("escalate_extended", True)) or (is_special and r_cfg.get("escalate_special", True))
+        return "L1_HOD", bool(esc), req_cat
+
+    if req_cat == "HOD":
+        return "L2_PRINCIPAL_VP", False, req_cat
+
+    if req_cat == "VICE_PRINCIPAL":
+        return "L2_PRINCIPAL_OR_AUTH_MGMT", False, req_cat
+
+    if req_cat == "PRINCIPAL":
+        return "L2_TRUST_GOVERNING_BODY", False, req_cat
+
+    if req_cat == "MGMT_ADMIN_STAFF":
+        r_cfg = ro.get("mgmt_admin_staff") or {}
+        two_step = bool(r_cfg.get("two_step", True))
+        return "L1_REPORTING_MGR_HR", two_step, req_cat
+
+    if req_cat == "PU_STUDENT":
+        r_cfg = ro.get("pu_student") or {}
+        esc = is_extended and r_cfg.get("escalate_extended", True)
+        return "L1_CLASS_TEACHER_MENTOR", bool(esc), req_cat
+
+    if req_cat == "DEGREE_STUDENT":
+        r_cfg = ro.get("degree_student") or {}
+        esc = (is_extended and r_cfg.get("escalate_extended", True)) or (is_special and r_cfg.get("escalate_special", True))
+        return "L1_MENTOR_HOD", bool(esc), req_cat
+
+    # --- K-10 SCHOOL ROUTES ---
+    if req_cat == "SCHOOL_STUDENT":
+        return "L1_CLASS_TEACHER", is_extended, req_cat
+    if req_cat == "SCHOOL_TEACHER":
+        return "L1_SUB_COORDINATOR", is_extended, req_cat
+    if req_cat == "SCHOOL_PRINCIPAL":
+        return "L2_VICE_PRINCIPAL", False, req_cat
+    if req_cat == "SCHOOL_VP":
+        return "L2_PRINCIPAL", False, req_cat
+    if req_cat == "SCHOOL_HR":
+        return "L2_PRINCIPAL_VP", False, req_cat
+    return "L1_HR", is_extended, "SCHOOL_MGMT_STAFF"
 
 
 def _normalize_stage(stage: Optional[str]) -> str:
-    """Normalize legacy stage codes gracefully into the current hierarchy stages."""
     s = str(stage or "").strip().upper()
     if s == "L1_TEACHER":
         return "L1_CLASS_TEACHER"
@@ -12752,25 +13040,8 @@ def _normalize_stage(stage: Optional[str]) -> str:
     return s or "L1_HR"
 
 
-def _describe_approval_chain(lr: dict) -> str:
-    role = lr.get("applicant_role")
-    days = float(lr.get("total_days") or 1.0)
-    over_three = days > 3.0 or bool(lr.get("requires_l2"))
-    if role == "student":
-        return "Class Teacher → Principal / Vice-Principal" if over_three else "Class Teacher"
-    if role == "teacher":
-        return "Sub-Coordinator → HR → Principal / Vice-Principal" if over_three else "Sub-Coordinator → HR"
-    tier = _classify_management_tier(lr.get("applicant_designation") or "")
-    if tier == "PRINCIPAL":
-        return "Vice-Principal"
-    if tier == "VICE_PRINCIPAL":
-        return "Principal"
-    if tier == "HR":
-        return "Principal / Vice-Principal"
-    return "HR → Principal / Vice-Principal" if over_three else "HR"
-
-
 STAGE_LABELS = {
+    # K-10 School Stages
     "L1_CLASS_TEACHER": "Awaiting Class Teacher",
     "L1_SUB_COORDINATOR": "Awaiting Sub-Coordinator",
     "L1_HR": "Awaiting HR Approval",
@@ -12779,9 +13050,114 @@ STAGE_LABELS = {
     "L3_PRINCIPAL_VP": "Awaiting Principal / Vice-Principal",
     "L2_VICE_PRINCIPAL": "Awaiting Vice-Principal",
     "L2_PRINCIPAL": "Awaiting Principal",
+    # PU & Degree College Stages
+    "L1_HOD": "Awaiting HOD",
+    "L1_REPORTING_MGR_HR": "Awaiting Reporting Manager / HR",
+    "L2_AUTH_MGMT": "Awaiting Authorized Management Member",
+    "L2_PRINCIPAL_OR_AUTH_MGMT": "Awaiting Principal / Authorized Management",
+    "L2_TRUST_GOVERNING_BODY": "Awaiting Management / Trust / Governing Body",
+    "L1_CLASS_TEACHER_MENTOR": "Awaiting Class Teacher / Mentor",
+    "L2_HOD_PRINCIPAL": "Awaiting HOD / Principal",
+    "L1_MENTOR_HOD": "Awaiting Faculty Mentor / Advisor or HOD",
+    "L2_PRINCIPAL_DEAN": "Awaiting Principal / Dean",
     "L3_ADMIN": "Awaiting Main Admin",
     "COMPLETED": "Completed",
 }
+
+
+def _describe_approval_chain(lr: dict, education_level: str = "K10_SCHOOL", wf_cfg: Optional[dict] = None) -> str:
+    req_cat = str(lr.get("requester_category") or "").upper()
+    esc = bool(lr.get("requires_l2"))
+    if not req_cat:
+        # Infer cleanly for legacy rows created before v76
+        _, _, req_cat = _determine_leave_hierarchy(
+            lr.get("applicant_role") or "student",
+            lr.get("leave_type") or "CASUAL",
+            float(lr.get("total_days") or 1.0),
+            lr.get("applicant_designation") or "",
+            education_level=education_level,
+            wf_cfg=wf_cfg,
+            student_prog_level="PU" if education_level == "PU_COLLEGE" else ("DEGREE" if education_level == "DEGREE_COLLEGE" else "SCHOOL"),
+        )
+
+    if req_cat == "LECTURER":
+        return "HOD → Principal / Vice-Principal" if esc else "HOD"
+    if req_cat == "HOD":
+        return "Principal / Vice-Principal"
+    if req_cat == "VICE_PRINCIPAL":
+        return "Principal / Authorized Management"
+    if req_cat == "PRINCIPAL":
+        return "Management / Trust / Governing Body"
+    if req_cat == "MGMT_ADMIN_STAFF":
+        return "Reporting Manager / HR → Authorized Management" if esc else "Reporting Manager / HR"
+    if req_cat == "PU_STUDENT":
+        prefix = "Parent Confirmation → "
+        return f"{prefix}Class Teacher / Mentor → HOD / Principal" if esc else f"{prefix}Class Teacher / Mentor"
+    if req_cat == "DEGREE_STUDENT":
+        return "Faculty Mentor / HOD → Principal / Dean" if esc else "Faculty Mentor / HOD"
+
+    # K-10 School chains
+    if req_cat == "SCHOOL_STUDENT":
+        return "Class Teacher → Principal / Vice-Principal" if esc else "Class Teacher"
+    if req_cat == "SCHOOL_TEACHER":
+        return "Sub-Coordinator → HR → Principal / Vice-Principal" if esc else "Sub-Coordinator → HR"
+    if req_cat == "SCHOOL_PRINCIPAL":
+        return "Vice-Principal"
+    if req_cat == "SCHOOL_VP":
+        return "Principal"
+    if req_cat == "SCHOOL_HR":
+        return "Principal / Vice-Principal"
+    return "HR → Principal / Vice-Principal" if esc else "HR"
+
+
+def _actor_ref_for_session(acting_role: str, viewer_member_id: Optional[int], teacher_row: Optional[dict]) -> str:
+    if acting_role == "teacher" and teacher_row and teacher_row.get("id"):
+        return f"teacher:{teacher_row['id']}"
+    if acting_role == "management" and viewer_member_id:
+        return f"mgmt:{viewer_member_id}"
+    return ""
+
+
+def _actor_in_bucket(actor_ref: str, wf_cfg: dict, bucket_key: str) -> tuple[bool, bool]:
+    """Return (has_explicit_list, actor_is_assigned)."""
+    lst = (wf_cfg.get("approver_assignments") or {}).get(bucket_key) or []
+    if not lst:
+        return False, False
+    return True, (bool(actor_ref) and actor_ref in lst)
+
+
+def _check_is_self_leave(
+    lr: dict,
+    session: dict,
+    viewer_member_id: Optional[int],
+    teacher_row: Optional[dict],
+) -> bool:
+    """
+    Strict multi-signal self-approval check.
+    Prevents ANY user (Principal, VP, HOD, Lecturer, Admin Staff, Trust, Student, or Admin)
+    from approving or rejecting their own leave request.
+    """
+    app_role = str(lr.get("applicant_role") or "").strip().lower()
+    app_id = lr.get("applicant_id")
+    app_name = " ".join(str(lr.get("applicant_name") or "").strip().lower().split())
+
+    actor_role = str(session.get("role") or "").strip().lower()
+    actor_subject_id = viewer_member_id if actor_role == "management" else session.get("subject_id")
+    actor_name = " ".join(str(session.get("display_name") or "").strip().lower().split())
+
+    if app_id is not None and actor_subject_id is not None and actor_role == app_role:
+        if int(app_id) == int(actor_subject_id):
+            return True
+
+    if teacher_row and app_role == "teacher" and app_id is not None:
+        if int(teacher_row["id"]) == int(app_id):
+            return True
+
+    # Cross-check exact normalized name match within the same institution when role matches
+    if app_name and actor_name and actor_name == app_name and actor_role == app_role:
+        return True
+
+    return False
 
 
 def _evaluate_leave_actor_permissions(
@@ -12792,43 +13168,37 @@ def _evaluate_leave_actor_permissions(
     viewer_member_id: Optional[int],
     viewer_tier: str,
     teacher_row: Optional[dict],
+    education_level: str = "K10_SCHOOL",
+    wf_cfg: Optional[dict] = None,
 ) -> dict:
     """
-    Single source of truth for leave approval authorization (used by both list & action endpoints).
+    Single source of truth for leave approval authorization across School, PU College, Degree College & Composite.
     Enforces:
-      - No one may approve their own leave (even Principal, Vice-Principal, HR, Sub-Coordinator, or Admin).
-      - Exact stage-by-stage approval routing per applicant category & duration (> 3 days vs <= 3 days).
+      - STRICT NO SELF-APPROVAL under any circumstance.
+      - Institution-type-specific multi-level approval routes.
+      - Principal / Vice-Principal configured approver assignments & thresholds.
     """
-    app_role = lr.get("applicant_role")
-    app_id = lr.get("applicant_id")
+    cfg = wf_cfg or default_leave_workflow_config(education_level)
     status = str(lr.get("status") or "PENDING").upper()
     stage = _normalize_stage(lr.get("approval_stage"))
-    over_three = (float(lr.get("total_days") or 1.0) > 3.0) or bool(lr.get("requires_l2"))
+    requires_esc = bool(lr.get("requires_l2"))
     is_open = status in ("PENDING", "RECOMMENDED")
-
     actor_role = session["role"]
-    actor_subject_id = viewer_member_id if actor_role == "management" else session.get("subject_id")
 
-    is_self = False
-    if app_id is not None and actor_subject_id is not None and actor_role == app_role:
-        if int(app_id) == int(actor_subject_id):
-            is_self = True
-    # Also detect self if display names match within same role when IDs are absent
-    if not is_self and actor_role == app_role and app_id is None:
-        if (session.get("display_name") or "").strip().lower() == (lr.get("applicant_name") or "").strip().lower():
-            is_self = True
-
+    is_self = _check_is_self_leave(lr, session, viewer_member_id, teacher_row)
     can_cancel = is_open and (is_self or actor_role == "admin")
+
     result = {
         "is_self": is_self,
         "can_approve": False,
         "can_reject": False,
         "can_cancel": can_cancel,
+        "can_verify_parent": False,
         "approve_label": "Approve",
         "next_stage": "COMPLETED",
         "next_status": "APPROVED",
         "stage_label": STAGE_LABELS.get(stage, stage),
-        "approval_chain": _describe_approval_chain(lr),
+        "approval_chain": _describe_approval_chain(lr, education_level, cfg),
         "blocked_reason": "",
     }
 
@@ -12837,7 +13207,7 @@ def _evaluate_leave_actor_permissions(
         return result
 
     if is_self:
-        result["blocked_reason"] = "Self-approval is not allowed. No one may approve their own leave."
+        result["blocked_reason"] = "Self-approval is strictly prohibited. No one may approve their own leave."
         return result
 
     if acting_role == "student":
@@ -12845,23 +13215,192 @@ def _evaluate_leave_actor_permissions(
         return result
 
     is_admin = (actor_role == "admin" and acting_role == "admin")
+    is_mgmt_portal = (acting_role == "management")
+    is_teacher_portal = (acting_role == "teacher")
+
+    actor_ref = _actor_ref_for_session(acting_role, viewer_member_id, teacher_row)
+
+    # Tier flags
     is_principal = (viewer_tier == "PRINCIPAL")
     is_vp = (viewer_tier == "VICE_PRINCIPAL")
+    is_trust = (viewer_tier == "TRUST_BODY")
+    is_dean = (viewer_tier == "DEAN")
     is_hr = (viewer_tier == "HR")
+    is_hod_mgmt = (viewer_tier == "HOD")
     is_sub_coord_mgmt = (viewer_tier == "SUB_COORDINATOR")
     is_sub_coord_teacher = bool(teacher_row and teacher_row.get("is_sub_coordinator"))
+    is_hod_teacher = _is_teacher_hod(teacher_row, cfg)
 
-    # Stage 1 (Student): Class Teacher
-    if stage == "L1_CLASS_TEACHER":
-        allowed = False
-        if is_admin:
-            allowed = True
-        elif acting_role == "teacher" and _is_class_teacher_for_grade(cur, lr["school_id"], teacher_row, lr.get("grade") or ""):
-            allowed = True
+    # Configured bucket checks (if Principal/VP explicitly assigned approvers to a bucket, honor them; else use designation/tier)
+    has_hod_cfg, in_hod_cfg = _actor_in_bucket(actor_ref, cfg, "hod_approvers")
+    has_mentor_cfg, in_mentor_cfg = _actor_in_bucket(actor_ref, cfg, "mentor_approvers")
+    has_dean_cfg, in_dean_cfg = _actor_in_bucket(actor_ref, cfg, "dean_approvers")
+    has_rmhr_cfg, in_rmhr_cfg = _actor_in_bucket(actor_ref, cfg, "reporting_mgr_hr_approvers")
+    has_auth_cfg, in_auth_cfg = _actor_in_bucket(actor_ref, cfg, "authorized_mgmt_approvers")
+    has_trust_cfg, in_trust_cfg = _actor_in_bucket(actor_ref, cfg, "trust_body_approvers")
+    has_subc_cfg, in_subc_cfg = _actor_in_bucket(actor_ref, cfg, "sub_coordinator_approvers")
+
+    actor_is_hod = in_hod_cfg if has_hod_cfg else ((is_teacher_portal and is_hod_teacher) or (is_mgmt_portal and is_hod_mgmt))
+    actor_is_mentor = in_mentor_cfg if has_mentor_cfg else (is_teacher_portal and _is_class_teacher_for_grade(cur, lr["school_id"], teacher_row, lr.get("grade") or ""))
+    actor_is_dean = in_dean_cfg if has_dean_cfg else (is_mgmt_portal and is_dean)
+    actor_is_rm_hr = in_rmhr_cfg if has_rmhr_cfg else (is_mgmt_portal and is_hr)
+    actor_is_auth_mgmt = in_auth_cfg if has_auth_cfg else (is_mgmt_portal and (is_trust or is_principal))
+    actor_is_trust_body = in_trust_cfg if has_trust_cfg else (is_mgmt_portal and is_trust)
+    actor_is_sub_coord = in_subc_cfg if has_subc_cfg else ((is_mgmt_portal and is_sub_coord_mgmt) or (is_teacher_portal and is_sub_coord_teacher))
+
+    # ==================== PU & DEGREE COLLEGE STAGES ====================
+
+    # 1. Lecturer -> HOD; escalate extended/special -> Principal or Vice-Principal
+    if stage == "L1_HOD":
+        allowed = is_admin or actor_is_hod
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
-            if over_three:
+            if requires_esc:
+                result["approve_label"] = "Approve & Escalate to Principal / VP"
+                result["next_stage"] = "L2_PRINCIPAL_VP"
+                result["next_status"] = "RECOMMENDED"
+            else:
+                result["approve_label"] = "Approve (HOD)"
+                result["next_stage"] = "COMPLETED"
+                result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Pending approval from an assigned HOD."
+        return result
+
+    # 2. Vice-Principal -> Principal or Authorized Management Member
+    if stage == "L2_PRINCIPAL_OR_AUTH_MGMT":
+        allowed = is_admin or (is_mgmt_portal and is_principal) or actor_is_auth_mgmt
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            result["approve_label"] = "Approve (Principal / Auth. Mgmt)"
+            result["next_stage"] = "COMPLETED"
+            result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Vice-Principal leave must be approved by the Principal or an Authorized Management member."
+        return result
+
+    # 3. Principal -> Management, Trust, or Governing Body
+    if stage == "L2_TRUST_GOVERNING_BODY":
+        allowed = is_admin or actor_is_trust_body
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            result["approve_label"] = "Approve (Management / Trust)"
+            result["next_stage"] = "COMPLETED"
+            result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Principal leave must be approved by Management, the Trust, or the Governing Body."
+        return result
+
+    # 4. Management / Administrative Staff -> Reporting Manager or HR, followed by Authorized Management Member
+    if stage == "L1_REPORTING_MGR_HR":
+        allowed = is_admin or actor_is_rm_hr
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            if requires_esc:
+                result["approve_label"] = "Approve & Forward to Auth. Mgmt"
+                result["next_stage"] = "L2_AUTH_MGMT"
+                result["next_status"] = "RECOMMENDED"
+            else:
+                result["approve_label"] = "Approve (Reporting Mgr / HR)"
+                result["next_stage"] = "COMPLETED"
+                result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Pending approval from Reporting Manager or HR."
+        return result
+
+    if stage == "L2_AUTH_MGMT":
+        allowed = is_admin or actor_is_auth_mgmt or (is_mgmt_portal and (is_principal or is_vp))
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            result["approve_label"] = "Approve (Authorized Mgmt)"
+            result["next_stage"] = "COMPLETED"
+            result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Pending final approval from an Authorized Management member."
+        return result
+
+    # 5. PU Student -> Parent confirmation + Class Teacher or Mentor; escalate extended -> HOD or Principal
+    if stage == "L1_CLASS_TEACHER_MENTOR":
+        is_ct_or_mentor = (is_teacher_portal and _is_class_teacher_for_grade(cur, lr["school_id"], teacher_row, lr.get("grade") or "")) or actor_is_mentor
+        allowed = is_admin or is_ct_or_mentor
+        req_parent = bool(cfg.get("pu_require_parent_confirmation", True))
+        parent_ok = bool(lr.get("parent_confirmed"))
+        if allowed:
+            if req_parent and not parent_ok:
+                result["can_verify_parent"] = True
+                result["can_reject"] = True
+                result["blocked_reason"] = "Parent/guardian confirmation is required before approving PU student leave."
+                return result
+            result["can_approve"] = True
+            result["can_reject"] = True
+            if requires_esc:
+                result["approve_label"] = "Approve & Escalate to HOD / Principal"
+                result["next_stage"] = "L2_HOD_PRINCIPAL"
+                result["next_status"] = "RECOMMENDED"
+            else:
+                result["approve_label"] = "Approve (Class Teacher / Mentor)"
+                result["next_stage"] = "COMPLETED"
+                result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Pending approval from the PU student's Class Teacher or Mentor."
+        return result
+
+    if stage == "L2_HOD_PRINCIPAL":
+        allowed = is_admin or actor_is_hod or (is_mgmt_portal and is_principal)
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            result["approve_label"] = "Approve (HOD / Principal)"
+            result["next_stage"] = "COMPLETED"
+            result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Extended PU student leave requires HOD or Principal approval."
+        return result
+
+    # 6. Degree Student -> Faculty Mentor/Advisor or HOD; escalate extended/special -> Principal or Dean
+    if stage == "L1_MENTOR_HOD":
+        is_mentor_or_hod = actor_is_mentor or actor_is_hod or (is_teacher_portal and _is_class_teacher_for_grade(cur, lr["school_id"], teacher_row, lr.get("grade") or ""))
+        allowed = is_admin or is_mentor_or_hod
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            if requires_esc:
+                result["approve_label"] = "Approve & Escalate to Principal / Dean"
+                result["next_stage"] = "L2_PRINCIPAL_DEAN"
+                result["next_status"] = "RECOMMENDED"
+            else:
+                result["approve_label"] = "Approve (Mentor / HOD)"
+                result["next_stage"] = "COMPLETED"
+                result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Pending approval from a Faculty Mentor/Advisor or HOD."
+        return result
+
+    if stage == "L2_PRINCIPAL_DEAN":
+        allowed = is_admin or (is_mgmt_portal and is_principal) or actor_is_dean
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            result["approve_label"] = "Approve (Principal / Dean)"
+            result["next_stage"] = "COMPLETED"
+            result["next_status"] = "APPROVED"
+        else:
+            result["blocked_reason"] = "Extended/special Degree student leave requires Principal or Dean approval."
+        return result
+
+    # ==================== K-10 SCHOOL & SHARED STAGES ====================
+
+    if stage == "L1_CLASS_TEACHER":
+        allowed = is_admin or (is_teacher_portal and _is_class_teacher_for_grade(cur, lr["school_id"], teacher_row, lr.get("grade") or ""))
+        if allowed:
+            result["can_approve"] = True
+            result["can_reject"] = True
+            if requires_esc:
                 result["approve_label"] = "Approve & Forward to Principal/VP"
                 result["next_stage"] = "L2_PRINCIPAL_VP"
                 result["next_status"] = "RECOMMENDED"
@@ -12873,9 +13412,8 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Pending approval from the student's Class Teacher."
         return result
 
-    # Stage 1 (Teacher): Respective Sub-Coordinator -> always forwards to HR
     if stage == "L1_SUB_COORDINATOR":
-        allowed = is_admin or (acting_role == "management" and is_sub_coord_mgmt) or (acting_role == "teacher" and is_sub_coord_teacher)
+        allowed = is_admin or actor_is_sub_coord
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
@@ -12886,13 +13424,12 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Pending approval from the respective Sub-Coordinator."
         return result
 
-    # Stage 1 (Management Staff) or Stage 2 (Teacher after Sub-Coordinator): HR
     if stage in ("L1_HR", "L2_HR"):
-        allowed = is_admin or (acting_role == "management" and is_hr)
+        allowed = is_admin or (is_mgmt_portal and is_hr) or actor_is_rm_hr
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
-            if over_three:
+            if requires_esc:
                 result["approve_label"] = "Approve & Forward to Principal/VP"
                 result["next_stage"] = "L3_PRINCIPAL_VP" if stage == "L2_HR" else "L2_PRINCIPAL_VP"
                 result["next_status"] = "RECOMMENDED"
@@ -12904,9 +13441,10 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Pending approval from HR."
         return result
 
-    # Stage 2/3: Principal or Vice-Principal (for HR leaves, >3d Management Staff, >3d Teacher, >3d Student)
     if stage in ("L2_PRINCIPAL_VP", "L3_PRINCIPAL_VP"):
-        allowed = is_admin or (acting_role == "management" and (is_principal or is_vp))
+        # In K-10 schools, TRUST_BODY (Director/Chairman) can also act alongside Principal/VP; in Colleges strictly Principal or VP
+        k10_trust_ok = (education_level == "K10_SCHOOL" and is_trust)
+        allowed = is_admin or (is_mgmt_portal and (is_principal or is_vp or k10_trust_ok))
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
@@ -12917,9 +13455,8 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Pending approval from the Principal or Vice-Principal."
         return result
 
-    # Peer Approval: Principal's leave -> Strictly Vice-Principal (never self, never another Principal)
     if stage == "L2_VICE_PRINCIPAL":
-        allowed = is_admin or (acting_role == "management" and is_vp)
+        allowed = is_admin or (is_mgmt_portal and is_vp)
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
@@ -12930,9 +13467,9 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Principal leave requests must be approved by the Vice-Principal."
         return result
 
-    # Peer Approval: Vice-Principal's leave -> Strictly Principal (never self, never another Vice-Principal)
     if stage == "L2_PRINCIPAL":
-        allowed = is_admin or (acting_role == "management" and is_principal)
+        k10_trust_ok = (education_level == "K10_SCHOOL" and is_trust)
+        allowed = is_admin or (is_mgmt_portal and (is_principal or k10_trust_ok))
         if allowed:
             result["can_approve"] = True
             result["can_reject"] = True
@@ -12943,7 +13480,6 @@ def _evaluate_leave_actor_permissions(
             result["blocked_reason"] = "Vice-Principal leave requests must be approved by the Principal."
         return result
 
-    # Legacy L3_ADMIN fallback
     if stage == "L3_ADMIN":
         if is_admin:
             result["can_approve"] = True
@@ -13010,6 +13546,10 @@ def _serialize_leave_row(row: dict) -> dict:
     d["total_days"] = float(d["total_days"]) if d.get("total_days") is not None else 1.0
     d["requires_l2"] = bool(d.get("requires_l2"))
     d["applicant_designation"] = d.get("applicant_designation") or ""
+    d["requester_category"] = d.get("requester_category") or ""
+    d["parent_confirmed"] = bool(d.get("parent_confirmed"))
+    d["parent_contact_name"] = d.get("parent_contact_name") or ""
+    d["parent_contact_phone"] = d.get("parent_contact_phone") or ""
     d["l2_reviewer_role"] = d.get("l2_reviewer_role") or ""
     d["l2_reviewer_name"] = d.get("l2_reviewer_name") or ""
     d["l2_action"] = d.get("l2_action") or ""
@@ -13022,6 +13562,156 @@ def _serialize_leave_row(row: dict) -> dict:
     return d
 
 
+def _can_actor_configure_leave_workflow(session: dict, viewer_tier: str) -> bool:
+    """Strictly allow Principal, Vice-Principal, and Main Admin to configure leave workflows & assign approvers."""
+    if session.get("role") == "admin":
+        return True
+    if session.get("role") == "management" and viewer_tier in ("PRINCIPAL", "VICE_PRINCIPAL"):
+        return True
+    return False
+
+
+@app.get("/api/v1/schools/{school_id}/leave-workflow")
+def get_school_leave_workflow(
+    school_id: int,
+    session: dict = Depends(get_current_session),
+):
+    """Return institution-detected leave workflow config, approver candidates, and whether viewer can configure."""
+    enforce_school_scope(session, school_id)
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        ed_level, wf_cfg = _get_school_leave_context(cur, school_id)
+        _, _, viewer_desig, viewer_tier = _resolve_management_actor(cur, session, school_id) if session["role"] in ("admin", "management") else (None, "", "", session["role"].upper())
+        can_cfg = _can_actor_configure_leave_workflow(session, viewer_tier)
+
+        cur.execute(
+            "SELECT id, emp_code, full_name, subject, primary_class_section, COALESCE(is_hod, FALSE) AS is_hod, "
+            "COALESCE(is_sub_coordinator, FALSE) AS is_sub_coordinator, COALESCE(department, '') AS department "
+            "FROM teachers WHERE school_id = %s ORDER BY full_name ASC;",
+            (school_id,),
+        )
+        faculty_candidates = [
+            {
+                "ref": f"teacher:{t['id']}",
+                "id": t["id"],
+                "role_group": "faculty",
+                "full_name": t["full_name"],
+                "subtitle": f"{t.get('emp_code') or 'Faculty'} • {t.get('subject') or t.get('department') or 'Lecturer'}",
+                "is_hod": bool(t.get("is_hod")),
+                "is_sub_coordinator": bool(t.get("is_sub_coordinator")),
+            }
+            for t in cur.fetchall()
+        ]
+
+        cur.execute(
+            "SELECT id, emp_code, full_name, designation FROM management_members WHERE school_id = %s ORDER BY id ASC;",
+            (school_id,),
+        )
+        mgmt_candidates = [
+            {
+                "ref": f"mgmt:{m['id']}",
+                "id": m["id"],
+                "role_group": "management",
+                "full_name": m["full_name"],
+                "designation": m.get("designation") or "Management",
+                "tier": _classify_management_tier(m.get("designation") or ""),
+                "subtitle": f"{m.get('emp_code') or 'Mgmt'} • {m.get('designation') or 'Management'}",
+            }
+            for m in cur.fetchall()
+        ]
+
+        return {
+            "school_id": school_id,
+            "education_level": ed_level,
+            "workflow": wf_cfg,
+            "can_configure": can_cfg,
+            "viewer_tier": viewer_tier,
+            "viewer_designation": viewer_desig,
+            "candidates": {
+                "faculty": faculty_candidates,
+                "management": mgmt_candidates,
+                "all": mgmt_candidates + faculty_candidates,
+            },
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.put("/api/v1/schools/{school_id}/leave-workflow")
+def update_school_leave_workflow(
+    school_id: int,
+    payload: LeaveWorkflowConfigUpdate,
+    session: dict = Depends(require_roles("admin", "management")),
+    x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
+):
+    """Allow ONLY Principal, Vice-Principal, and Main Admin to configure leave workflows & assign approvers."""
+    enforce_school_scope(session, school_id)
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        _, vm_name, vm_desig, viewer_tier = _resolve_management_actor(cur, session, school_id)
+        if not _can_actor_configure_leave_workflow(session, viewer_tier):
+            raise HTTPException(
+                status_code=403,
+                detail="Only Principal, Vice-Principal, or Main Admin can configure the leave approval workflow and assign approvers.",
+            )
+
+        ed_level, existing_cfg = _get_school_leave_context(cur, school_id)
+        data = fields_set(payload)
+        merged = dict(existing_cfg)
+        for k in ("extended_days_threshold", "special_leave_types", "pu_require_parent_confirmation", "approver_assignments", "route_overrides"):
+            if k in data and data[k] is not None:
+                merged[k] = data[k]
+        normalized = normalize_leave_workflow_config(merged, ed_level)
+
+        cur.execute(
+            "UPDATE schools SET leave_workflow_config = %s WHERE id = %s;",
+            (Json(normalized), school_id),
+        )
+
+        # Sync teachers.is_hod & teachers.is_sub_coordinator from explicit assignments
+        hod_tids = [
+            int(ref.split(":", 1)[1])
+            for ref in (normalized["approver_assignments"].get("hod_approvers") or [])
+            if ref.startswith("teacher:")
+        ]
+        if hod_tids:
+            cur.execute("UPDATE teachers SET is_hod = (id = ANY(%s)) WHERE school_id = %s;", (hod_tids, school_id))
+        else:
+            # Only clear if user explicitly sent approver_assignments
+            if "approver_assignments" in data:
+                cur.execute("UPDATE teachers SET is_hod = FALSE WHERE school_id = %s;", (school_id,))
+
+        subc_tids = [
+            int(ref.split(":", 1)[1])
+            for ref in (normalized["approver_assignments"].get("sub_coordinator_approvers") or [])
+            if ref.startswith("teacher:")
+        ]
+        if "approver_assignments" in data and ed_level == "K10_SCHOOL":
+            if subc_tids:
+                cur.execute("UPDATE teachers SET is_sub_coordinator = (id = ANY(%s)) WHERE school_id = %s;", (subc_tids, school_id))
+            else:
+                cur.execute("UPDATE teachers SET is_sub_coordinator = FALSE WHERE school_id = %s;", (school_id,))
+
+        record_activity_log(
+            cur, school_id, session, "UPDATE", "Leave Management",
+            f"{vm_name} ({vm_desig}) updated {ed_level} leave approval workflow & approver assignments (extended threshold: >{normalized['extended_days_threshold']}d)",
+            target_name="Leave Workflow", actor_view=x_actor_view,
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "school_id": school_id,
+            "education_level": ed_level,
+            "workflow": normalized,
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
 @app.get("/api/v1/leaves")
 def list_leave_requests(
     school_id: Optional[int] = None,
@@ -13032,11 +13722,7 @@ def list_leave_requests(
     session: dict = Depends(get_current_session),
 ):
     """
-    Role-scoped Leave Management listing with per-row server-computed approval permissions:
-      - student: only their own leave requests
-      - teacher: their own leaves + student leaves (+ other teachers' leaves if flagged as Sub-Coordinator)
-      - management: all student, teacher & management leaves in their school
-      - admin: all leaves across all schools (or filtered by school_id)
+    Role-scoped Leave Management listing with institution-aware approval workflows & strict no-self-approval.
     """
     effective_view = resolve_effective_view(view, session)
     scoped_sid = enforce_school_scope(session, school_id)
@@ -13047,9 +13733,11 @@ def list_leave_requests(
         clauses = ["1=1"]
         params = []
         sid = scoped_sid if scoped_sid is not None else default_school_id(cur)
+        ed_level, wf_cfg = _get_school_leave_context(cur, sid) if sid is not None else ("K10_SCHOOL", default_leave_workflow_config("K10_SCHOOL"))
 
         teacher_row = _resolve_teacher_actor(cur, session) if session["role"] == "teacher" else None
         is_teacher_sub_coord = bool(teacher_row and teacher_row.get("is_sub_coordinator"))
+        is_teacher_hod = _is_teacher_hod(teacher_row, wf_cfg)
 
         if session["role"] != "admin":
             clauses.append("lr.school_id = %s")
@@ -13064,7 +13752,7 @@ def list_leave_requests(
             params.append(stu_id)
         elif session["role"] == "teacher":
             t_id = session.get("subject_id") or (session.get("meta") or {}).get("teacher_id")
-            if is_teacher_sub_coord:
+            if is_teacher_sub_coord or is_teacher_hod:
                 clauses.append("lr.applicant_role IN ('student', 'teacher')")
             else:
                 clauses.append("((lr.applicant_role = 'student') OR (lr.applicant_role = 'teacher' AND lr.applicant_id = %s))")
@@ -13116,15 +13804,33 @@ def list_leave_requests(
             viewer_designation = v_desig
             viewer_tier = v_tier
         elif session["role"] == "teacher":
-            viewer_designation = "Sub-Coordinator" if is_teacher_sub_coord else ("Class Teacher" if (teacher_row and teacher_row.get("is_primary_teacher")) else "Teacher")
-            viewer_tier = "SUB_COORDINATOR" if is_teacher_sub_coord else "TEACHER"
+            if is_teacher_hod:
+                viewer_designation = "HOD"
+                viewer_tier = "HOD"
+            elif is_teacher_sub_coord:
+                viewer_designation = "Sub-Coordinator"
+                viewer_tier = "SUB_COORDINATOR"
+            else:
+                viewer_designation = "Lecturer" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else ("Class Teacher" if (teacher_row and teacher_row.get("is_primary_teacher")) else "Teacher")
+                viewer_tier = "LECTURER" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else "TEACHER"
+
+        # Cache per-school workflow context for admin multi-school listing
+        ctx_cache: dict[int, tuple[str, dict]] = {}
+        if sid is not None:
+            ctx_cache[int(sid)] = (ed_level, wf_cfg)
 
         rows = []
         for raw_r in raw_leave_rows:
             item = _serialize_leave_row(raw_r)
+            row_sid = int(item["school_id"])
+            if row_sid not in ctx_cache:
+                ctx_cache[row_sid] = _get_school_leave_context(cur, row_sid)
+            r_el, r_wf = ctx_cache[row_sid]
             perms = _evaluate_leave_actor_permissions(
                 cur, item, session, acting_role, viewer_member_id, viewer_tier, teacher_row,
+                education_level=r_el, wf_cfg=r_wf,
             )
+            item["education_level"] = r_el
             item.update(perms)
             rows.append(item)
 
@@ -13166,10 +13872,14 @@ def list_leave_requests(
             "summary": summary,
             "quotas": STAFF_ANNUAL_QUOTA,
             "my_usage": my_usage,
+            "education_level": ed_level,
+            "workflow": wf_cfg,
+            "can_configure_workflow": _can_actor_configure_leave_workflow(session, viewer_tier),
             "viewer_member_id": viewer_member_id,
             "viewer_designation": viewer_designation,
             "viewer_tier": viewer_tier,
             "viewer_is_sub_coordinator": is_teacher_sub_coord or viewer_tier == "SUB_COORDINATOR",
+            "viewer_is_hod": is_teacher_hod or viewer_tier == "HOD",
         }
     finally:
         cur.close()
@@ -13182,7 +13892,7 @@ def create_leave_request(
     session: dict = Depends(get_current_session),
     x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
 ):
-    """Submit a new Leave Request routed automatically per the strict leave approval hierarchy."""
+    """Submit a new Leave Request routed automatically per the institution's detected leave hierarchy."""
     reason = str(payload.reason or "").strip()[:1200]
     if len(reason) < 3:
         raise HTTPException(status_code=400, detail="Please enter a reason for leave (min 3 characters).")
@@ -13208,10 +13918,16 @@ def create_leave_request(
         if sid is None:
             raise HTTPException(status_code=400, detail="School not found.")
 
+        ed_level, wf_cfg = _get_school_leave_context(cur, sid)
         app_id = payload.applicant_id
         app_name = clean_text(payload.applicant_name, 160)
         app_designation = clean_text(payload.applicant_designation, 80)
-        grade = clean_text(payload.grade, 40)
+        grade = clean_text(payload.grade, 60)
+        is_hod_tr = False
+        stu_prog_lvl = "SCHOOL"
+        parent_confirmed = bool(payload.parent_confirmed)
+        parent_contact_name = clean_text(payload.parent_contact_name, 120)
+        parent_contact_phone = clean_phone(payload.parent_contact_phone)
 
         if app_role == "student":
             if sess_role == "student":
@@ -13219,33 +13935,51 @@ def create_leave_request(
                 app_id = stu_id
                 grade = live_grade
             if app_id:
-                cur.execute("SELECT id, full_name, grade, school_id FROM students WHERE id = %s;", (app_id,))
+                cur.execute("SELECT id, full_name, grade, school_id, father_name, mother_name, guardian_name, father_phone, mother_phone, guardian_phone, parent_phone FROM students WHERE id = %s;", (app_id,))
                 st = cur.fetchone()
                 if not st:
                     raise HTTPException(status_code=404, detail="Student not found.")
                 app_name = st["full_name"]
                 grade = st["grade"]
                 sid = st["school_id"]
+                ed_level, wf_cfg = _get_school_leave_context(cur, sid)
+                if not parent_contact_name:
+                    parent_contact_name = st.get("father_name") or st.get("mother_name") or st.get("guardian_name") or ""
+                if not parent_contact_phone:
+                    parent_contact_phone = st.get("father_phone") or st.get("mother_phone") or st.get("guardian_phone") or st.get("parent_phone") or ""
             elif not app_name:
                 raise HTTPException(status_code=400, detail="Select a student for this leave request.")
-            app_designation = "Student"
+            stu_prog_lvl = _detect_student_program_level(cur, sid, grade, ed_level)
+            app_designation = "PU Student" if stu_prog_lvl == "PU" else ("Degree Student" if stu_prog_lvl == "DEGREE" else "Student")
 
         elif app_role == "teacher":
+            tr = None
             if sess_role == "teacher":
                 app_id = session.get("subject_id") or (session.get("meta") or {}).get("teacher_id")
             if app_id:
-                cur.execute("SELECT id, full_name, primary_class_section, subject, school_id FROM teachers WHERE id = %s;", (app_id,))
+                cur.execute(
+                    "SELECT id, full_name, primary_class_section, subject, school_id, COALESCE(is_hod, FALSE) AS is_hod, COALESCE(department, '') AS department "
+                    "FROM teachers WHERE id = %s;",
+                    (app_id,),
+                )
                 tr = cur.fetchone()
                 if tr:
                     app_name = tr["full_name"]
                     grade = grade or tr.get("primary_class_section") or ""
                     sid = tr["school_id"]
-                    app_designation = app_designation or (f"{tr['subject']} Teacher" if tr.get("subject") else "Teacher")
+                    ed_level, wf_cfg = _get_school_leave_context(cur, sid)
+                    is_hod_tr = _is_teacher_hod(dict(tr), wf_cfg)
+                    if is_hod_tr:
+                        app_designation = f"HOD — {tr.get('department') or tr.get('subject') or 'Department'}"[:80]
+                    elif ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE"):
+                        app_designation = app_designation or (f"Lecturer ({tr['subject']})" if tr.get("subject") else "Lecturer")
+                    else:
+                        app_designation = app_designation or (f"{tr['subject']} Teacher" if tr.get("subject") else "Teacher")
             if not app_name:
-                app_name = session.get("display_name") or "Teacher"
-            app_designation = app_designation or "Teacher"
+                app_name = session.get("display_name") or ("Lecturer" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else "Teacher")
+            app_designation = app_designation or ("Lecturer" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else "Teacher")
 
-        else:  # management (Principal, Vice-Principal, HR, Sub-Coordinator, Management Staff)
+        else:  # management
             mg = None
             target_mid = app_id or (session.get("subject_id") if sess_role == "management" else None)
             if target_mid:
@@ -13259,6 +13993,7 @@ def create_leave_request(
                 app_name = mg["full_name"]
                 app_designation = app_designation or mg.get("designation") or "Management Staff"
                 sid = mg["school_id"]
+                ed_level, wf_cfg = _get_school_leave_context(cur, sid)
             else:
                 app_name = app_name or session.get("display_name") or "School Management"
                 app_designation = app_designation or (session.get("meta") or {}).get("designation") or "Management Staff"
@@ -13271,29 +14006,44 @@ def create_leave_request(
             if str_row:
                 sub_tname = str_row["full_name"]
 
-        stage, requires_l2 = _determine_leave_hierarchy(app_role, leave_type, total_days, app_designation)
+        stage, requires_l2, req_cat = _determine_leave_hierarchy(
+            app_role, leave_type, total_days, app_designation,
+            education_level=ed_level, wf_cfg=wf_cfg,
+            student_prog_level=stu_prog_lvl, is_hod_teacher=is_hod_tr,
+        )
+
+        # Enforce parent confirmation requirement on PU student leaves if configured
+        if req_cat == "PU_STUDENT" and bool(wf_cfg.get("pu_require_parent_confirmation", True)) and not parent_confirmed:
+            if sess_role == "student":
+                raise HTTPException(
+                    status_code=400,
+                    detail="PU student leave requires Parent / Guardian request or confirmation before submission.",
+                )
 
         cur.execute(
             """
             INSERT INTO leave_requests (
-                school_id, applicant_role, applicant_id, applicant_name, applicant_designation, grade,
+                school_id, applicant_role, applicant_id, applicant_name, applicant_designation, requester_category, grade,
                 leave_type, start_date, end_date, total_days, reason,
                 substitute_teacher_id, substitute_teacher_name, handover_to, attachment_note,
+                parent_confirmed, parent_contact_name, parent_contact_phone,
                 approval_stage, requires_l2, status
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
             RETURNING *;
             """,
             (
-                sid, app_role, app_id, app_name, app_designation, grade,
+                sid, app_role, app_id, app_name, app_designation, req_cat, grade,
                 leave_type, payload.start_date.strip(), payload.end_date.strip(), total_days, reason,
                 sub_tid, sub_tname, clean_text(payload.handover_to, 120), clean_text(payload.attachment_note, 240),
+                parent_confirmed, parent_contact_name, parent_contact_phone,
                 stage, requires_l2,
             ),
         )
         created = _serialize_leave_row(cur.fetchone())
+        created["education_level"] = ed_level
         created["stage_label"] = STAGE_LABELS.get(stage, stage)
-        created["approval_chain"] = _describe_approval_chain(created)
+        created["approval_chain"] = _describe_approval_chain(created, ed_level, wf_cfg)
 
         if app_role in ("student", "teacher"):
             record_activity_log(
@@ -13321,17 +14071,12 @@ def act_on_leave_request(
     x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
 ):
     """
-    Strictly enforces the multi-tier leave approval hierarchy:
-      - No one may approve or reject their own leave request.
-      - Management staff: <=3d HR approves; >3d HR approves & forwards -> Principal/VP approves.
-      - HR staff: Principal or Vice-Principal approves.
-      - Teachers: <=3d Sub-Coordinator approves & forwards -> HR approves; >3d Sub-Coordinator -> HR -> Principal/VP.
-      - Students: <=3d Class Teacher approves; >3d Class Teacher approves & forwards -> Principal/VP approves.
-      - Principal <-> Vice-Principal: Mutual peer approval only (neither may self-approve).
+    Strictly enforces institution-specific multi-tier leave approval workflows (School, PU College, Degree College, Composite)
+    with absolute self-approval prohibition.
     """
     action = (payload.action or "").strip().upper()
-    if action not in ("APPROVE", "RECOMMEND", "REJECT", "CANCEL"):
-        raise HTTPException(status_code=400, detail="Action must be APPROVE, RECOMMEND, REJECT, or CANCEL.")
+    if action not in ("APPROVE", "RECOMMEND", "REJECT", "CANCEL", "VERIFY_PARENT"):
+        raise HTTPException(status_code=400, detail="Action must be APPROVE, RECOMMEND, REJECT, CANCEL, or VERIFY_PARENT.")
     remarks = str(payload.remarks or "").strip()[:600]
     now_fmt = datetime.now().strftime("%Y-%m-%d %I:%M %p")
 
@@ -13344,6 +14089,7 @@ def act_on_leave_request(
             raise HTTPException(status_code=404, detail="Leave request not found.")
         enforce_school_scope(session, lr_raw["school_id"])
         lr = _serialize_leave_row(lr_raw)
+        ed_level, wf_cfg = _get_school_leave_context(cur, lr["school_id"])
 
         if lr["status"] in ("APPROVED", "REJECTED", "CANCELLED"):
             raise HTTPException(status_code=400, detail=f"Leave request is already {lr['status']}.")
@@ -13364,12 +14110,20 @@ def act_on_leave_request(
             viewer_tier = vm_tier
             reviewer_label = f"{vm_name} ({vm_desig})" if vm_desig and vm_desig != vm_name else vm_name
         elif actor_role == "teacher" and teacher_row:
-            t_role_lbl = "Sub-Coordinator" if teacher_row.get("is_sub_coordinator") else "Class Teacher"
-            viewer_tier = "SUB_COORDINATOR" if teacher_row.get("is_sub_coordinator") else "TEACHER"
+            if _is_teacher_hod(teacher_row, wf_cfg):
+                viewer_tier = "HOD"
+                t_role_lbl = "HOD"
+            elif teacher_row.get("is_sub_coordinator"):
+                viewer_tier = "SUB_COORDINATOR"
+                t_role_lbl = "Sub-Coordinator"
+            else:
+                viewer_tier = "LECTURER" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else "TEACHER"
+                t_role_lbl = "Mentor / Class Teacher" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else "Class Teacher"
             reviewer_label = f"{teacher_row['full_name']} ({t_role_lbl})"
 
         perms = _evaluate_leave_actor_permissions(
             cur, lr, session, acting_role, viewer_member_id, viewer_tier, teacher_row,
+            education_level=ed_level, wf_cfg=wf_cfg,
         )
         app_role = lr["applicant_role"]
         stage = _normalize_stage(lr["approval_stage"])
@@ -13395,6 +14149,29 @@ def act_on_leave_request(
                     f"Cancelled {lr['leave_type']} leave ({lr['start_date']} to {lr['end_date']}) for {lr['applicant_name']}",
                     grade=lr["grade"], target_name=lr["applicant_name"], actor_view=x_actor_view,
                 )
+            conn.commit()
+            return updated
+
+        # 1b. VERIFY_PARENT for PU Student leave (allows Class Teacher/Mentor/Management to record parent confirmation)
+        if action == "VERIFY_PARENT":
+            if perms["is_self"] or acting_role == "student":
+                raise HTTPException(status_code=403, detail="Only faculty or management can record parent confirmation.")
+            p_name = clean_text(payload.parent_contact_name, 120) or lr.get("parent_contact_name") or "Parent / Guardian"
+            p_phone = clean_phone(payload.parent_contact_phone) or lr.get("parent_contact_phone") or ""
+            cur.execute(
+                """
+                UPDATE leave_requests
+                SET parent_confirmed = TRUE, parent_contact_name = %s, parent_contact_phone = %s, updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s RETURNING *;
+                """,
+                (p_name, p_phone, leave_id),
+            )
+            updated = _serialize_leave_row(cur.fetchone())
+            record_activity_log(
+                cur, lr["school_id"], session, "UPDATE", "Leave Management",
+                f"Recorded parent/guardian confirmation ({p_name}) for {lr['applicant_name']}'s PU leave",
+                grade=lr["grade"], target_name=lr["applicant_name"], actor_view=x_actor_view,
+            )
             conn.commit()
             return updated
 
@@ -13443,9 +14220,9 @@ def act_on_leave_request(
         next_status = perms["next_status"]
 
         if next_status == "RECOMMENDED":
-            # Intermediate approval & forward step
-            if stage in ("L1_CLASS_TEACHER", "L1_SUB_COORDINATOR", "L1_HR"):
-                default_rem = f"Approved by {reviewer_label}; forwarded to {STAGE_LABELS.get(next_stage, next_stage)}"
+            is_l1_stage = stage.startswith("L1_")
+            if is_l1_stage:
+                default_rem = f"Approved by {reviewer_label}; escalated to {STAGE_LABELS.get(next_stage, next_stage)}"
                 cur.execute(
                     """
                     UPDATE leave_requests
@@ -13459,8 +14236,7 @@ def act_on_leave_request(
                     (next_stage, sub_tid, sub_tname, viewer_tier.lower(), reviewer_label, remarks or default_rem, now_fmt, leave_id),
                 )
             else:
-                # Stage 2 intermediate forward (e.g., Teacher > 3 days: HR forwards to Principal/VP)
-                default_rem = f"Reviewed by {reviewer_label}; forwarded to {STAGE_LABELS.get(next_stage, next_stage)}"
+                default_rem = f"Reviewed by {reviewer_label}; escalated to {STAGE_LABELS.get(next_stage, next_stage)}"
                 cur.execute(
                     """
                     UPDATE leave_requests
@@ -13476,7 +14252,7 @@ def act_on_leave_request(
             updated = _serialize_leave_row(cur.fetchone())
             record_activity_log(
                 cur, lr["school_id"], session, "UPDATE", "Leave Management",
-                f"Approved & forwarded {lr['leave_type']} leave ({lr['total_days']}d) for {lr['applicant_name']} -> {STAGE_LABELS.get(next_stage, next_stage)}",
+                f"Approved & escalated {lr['leave_type']} leave ({lr['total_days']}d) for {lr['applicant_name']} -> {STAGE_LABELS.get(next_stage, next_stage)}",
                 grade=lr["grade"], target_name=lr["applicant_name"], actor_view=x_actor_view,
             )
             conn.commit()

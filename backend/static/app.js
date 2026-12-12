@@ -24,7 +24,9 @@
     notices: [],
     leaves: [],
     leaveSummary: {},
-    leaveMeta: { viewer_tier: '', viewer_designation: '', viewer_is_sub_coordinator: false },
+    leaveMeta: { viewer_tier: '', viewer_designation: '', viewer_is_sub_coordinator: false, viewer_is_hod: false, can_configure_workflow: false, education_level: 'K10_SCHOOL' },
+    leaveWorkflow: null,
+    leaveWorkflowData: null,
     activeScheduleTeacherId: null,
     schedule: { days: [], periods: [], slots: [], summary: {}, today_day: 'MONDAY' },
     sseConnected: false,
@@ -916,7 +918,15 @@
       if (state.activeTab === 'college') state.activeTab = 'overview';
     }
     state.leaveSummary = leavesRes?.summary || {};
-    state.leaveMeta = { viewer_tier: leavesRes?.viewer_tier || '', viewer_designation: leavesRes?.viewer_designation || '', viewer_is_sub_coordinator: Boolean(leavesRes?.viewer_is_sub_coordinator) };
+    state.leaveMeta = {
+      viewer_tier: leavesRes?.viewer_tier || '',
+      viewer_designation: leavesRes?.viewer_designation || '',
+      viewer_is_sub_coordinator: Boolean(leavesRes?.viewer_is_sub_coordinator),
+      viewer_is_hod: Boolean(leavesRes?.viewer_is_hod),
+      can_configure_workflow: Boolean(leavesRes?.can_configure_workflow),
+      education_level: leavesRes?.education_level || getEducationLevel(),
+    };
+    state.leaveWorkflow = leavesRes?.workflow || state.school?.leave_workflow_config || null;
     state.schedule = schedRes || { days: [], periods: [], slots: [], summary: {} };
     if (!state.activeScheduleTeacherId && state.schedule.active_teacher?.id) state.activeScheduleTeacherId = state.schedule.active_teacher.id;
     hydrateHeader();
@@ -4312,22 +4322,54 @@
 
   function viewLeaves() {
     const sum = state.leaveSummary || {};
+    const lm = state.leaveMeta || {};
+    const wf = state.leaveWorkflow || state.school?.leave_workflow_config || { extended_days_threshold: 3, special_leave_types: ['MEDICAL', 'MATERNITY', 'EMERGENCY', 'SPECIAL', 'DUTY_OD'], pu_require_parent_confirmation: true };
+    const el = String(lm.education_level || getEducationLevel() || 'K10_SCHOOL').toUpperCase();
+    const isCollegeMode = (el === 'PU_COLLEGE' || el === 'DEGREE_COLLEGE' || el === 'COMPOSITE');
+    const thr = Number(wf.extended_days_threshold || 3);
+    const canConfig = Boolean(lm.can_configure_workflow);
+
+    const levelBadge = el === 'PU_COLLEGE'
+      ? '<span class="badge text-bg-info">PU College Leave Hierarchy</span>'
+      : el === 'DEGREE_COLLEGE'
+        ? '<span class="badge text-bg-primary">Degree College Leave Hierarchy</span>'
+        : el === 'COMPOSITE'
+          ? '<span class="badge text-bg-success">Composite (School + PU + Degree) Hierarchy</span>'
+          : '<span class="badge text-bg-secondary">K-10 School Leave Hierarchy</span>';
+
     const badgeColor = (st) => ({
       APPROVED: 'text-bg-success', REJECTED: 'text-bg-danger',
       RECOMMENDED: 'text-bg-info', CANCELLED: 'text-bg-secondary',
     }[st] || 'text-bg-warning');
 
+    const collegePolicyRows = [
+      { req: 'Lecturer', route: `HOD; escalate extended (&gt; ${thr}d) or special leave to the Principal or Vice-Principal` },
+      { req: 'HOD', route: 'Principal or Vice-Principal' },
+      { req: 'Vice-Principal', route: 'Principal or an authorized management member' },
+      { req: 'Principal', route: 'Management, the trust, or the governing body' },
+      { req: 'Management or administrative staff', route: 'Reporting manager or HR, followed by an authorized management member' },
+      ...(el === 'PU_COLLEGE' || el === 'COMPOSITE' ? [{ req: 'PU student', route: `Parent or guardian request or confirmation, followed by the class teacher or mentor; escalate extended (&gt; ${thr}d) leave to the HOD or Principal` }] : []),
+      ...(el === 'DEGREE_COLLEGE' || el === 'COMPOSITE' ? [{ req: 'Degree student', route: `Student request, followed by a faculty mentor/advisor or HOD; escalate extended (&gt; ${thr}d) or special leave to the Principal or Dean` }] : []),
+    ];
+
     return `
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-          <h4 class="fw-bold mb-0">Leave Management</h4>
-          <div class="small text-muted">Multi-level approval hierarchy synced with attendance • Self-approval strictly disabled</div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <h4 class="fw-bold mb-0">Leave Management</h4>
+            ${levelBadge}
+          </div>
+          <div class="small text-muted">Auto-applied per institution type &amp; synced with attendance • <strong>Self-approval is strictly blocked</strong></div>
         </div>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          ${canConfig ? `
+            <button type="button" id="btn-open-leave-workflow" class="btn btn-outline-primary btn-sm fw-semibold">
+              <i class="bi bi-sliders2-vertical me-1"></i>Configure Workflow &amp; Approvers
+            </button>` : ''}
           <button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" data-bs-toggle="collapse" data-bs-target="#leave-hierarchy-policy" aria-expanded="false">
             <i class="bi bi-diagram-3 me-1"></i>Approval Rules
           </button>
-          <button type="button" id="btn-open-apply-leave" class="btn btn-primary btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#applyLeaveModal">
+          <button type="button" id="btn-open-apply-leave" class="btn btn-primary btn-sm fw-semibold">
             <i class="bi bi-plus-lg me-1"></i>Apply Leave
           </button>
         </div>
@@ -4338,41 +4380,33 @@
         <div class="card border-0 shadow-sm rounded-4">
           <div class="card-body py-3">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-              <div class="fw-bold small text-dark"><i class="bi bi-shield-check text-primary me-1"></i>Leave Approval Hierarchy (No Self-Approval Permitted)</div>
-              <span class="badge text-bg-light border text-secondary">Threshold: &gt; 3 Days triggers Principal / Vice-Principal</span>
+              <div class="fw-bold small text-dark"><i class="bi bi-shield-check text-primary me-1"></i>${isCollegeMode ? 'PU &amp; Degree College Leave Approval Routes' : 'School Leave Approval Hierarchy'} (No Self-Approval Permitted)</div>
+              <span class="badge text-bg-light border text-secondary">Extended Leave: &gt; ${thr} Days • Special: ${(wf.special_leave_types || []).join(', ') || 'None'}</span>
             </div>
-            <div class="row g-2 small">
-              <div class="col-md-6 col-lg-4">
-                <div class="p-2 rounded-3 bg-light border h-100">
-                  <div class="fw-bold text-dark">Management Staff</div>
-                  <div class="text-muted">≤ 3 days: <strong>HR</strong> • &gt; 3 days: <strong>HR → Principal / VP</strong></div>
-                </div>
+            ${isCollegeMode ? `
+              <div class="table-responsive border rounded-3">
+                <table class="table table-sm align-middle mb-0 small">
+                  <thead class="table-light">
+                    <tr><th style="width: 28%;">Requester</th><th>Approval Route</th></tr>
+                  </thead>
+                  <tbody>
+                    ${collegePolicyRows.map((row) => `
+                      <tr>
+                        <td class="fw-bold text-dark">${esc(row.req)}</td>
+                        <td class="text-muted">${row.route}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
               </div>
-              <div class="col-md-6 col-lg-4">
-                <div class="p-2 rounded-3 bg-light border h-100">
-                  <div class="fw-bold text-dark">HR Staff</div>
-                  <div class="text-muted">All requests: <strong>Principal / Vice-Principal</strong></div>
-                </div>
+            ` : `
+              <div class="row g-2 small">
+                <div class="col-md-6 col-lg-4"><div class="p-2 rounded-3 bg-light border h-100"><div class="fw-bold text-dark">Management Staff</div><div class="text-muted">&le; ${thr}d: <strong>HR</strong> • &gt; ${thr}d: <strong>HR &rarr; Principal / VP</strong></div></div></div>
+                <div class="col-md-6 col-lg-4"><div class="p-2 rounded-3 bg-light border h-100"><div class="fw-bold text-dark">HR Staff</div><div class="text-muted">All requests: <strong>Principal / Vice-Principal</strong></div></div></div>
+                <div class="col-md-6 col-lg-4"><div class="p-2 rounded-3 bg-light border h-100"><div class="fw-bold text-dark">Teachers</div><div class="text-muted">&le; ${thr}d: <strong>Sub-Coordinator &rarr; HR</strong> • &gt; ${thr}d: <strong>+ Principal / VP</strong></div></div></div>
+                <div class="col-md-6"><div class="p-2 rounded-3 bg-light border h-100"><div class="fw-bold text-dark">Students</div><div class="text-muted">&le; ${thr}d: <strong>Class Teacher</strong> • &gt; ${thr}d: <strong>Class Teacher &rarr; Principal / VP</strong></div></div></div>
+                <div class="col-md-6"><div class="p-2 rounded-3 bg-light border h-100"><div class="fw-bold text-dark">Principal &amp; Vice-Principal</div><div class="text-muted">Mutual peer approval only (<strong>Principal &harr; Vice-Principal</strong>; neither may approve their own)</div></div></div>
               </div>
-              <div class="col-md-6 col-lg-4">
-                <div class="p-2 rounded-3 bg-light border h-100">
-                  <div class="fw-bold text-dark">Teachers</div>
-                  <div class="text-muted">≤ 3 days: <strong>Sub-Coordinator → HR</strong> • &gt; 3 days: <strong>+ Principal / VP</strong></div>
-                </div>
-              </div>
-              <div class="col-md-6 col-lg-6">
-                <div class="p-2 rounded-3 bg-light border h-100">
-                  <div class="fw-bold text-dark">Students</div>
-                  <div class="text-muted">≤ 3 days: <strong>Class Teacher</strong> • &gt; 3 days: <strong>Class Teacher → Principal / VP</strong></div>
-                </div>
-              </div>
-              <div class="col-md-6 col-lg-6">
-                <div class="p-2 rounded-3 bg-light border h-100">
-                  <div class="fw-bold text-dark">Principal &amp; Vice-Principal</div>
-                  <div class="text-muted">Mutual peer approval only (<strong>Principal ↔ Vice-Principal</strong>; neither may approve their own)</div>
-                </div>
-              </div>
-            </div>
+            `}
           </div>
         </div>
       </div>
@@ -4387,7 +4421,7 @@
         </div>
         <div class="col-6 col-md-3">
           <div class="sl-kpi-card p-3">
-            <div class="small text-muted fw-semibold">Forwarded</div>
+            <div class="small text-muted fw-semibold">Escalated / Forwarded</div>
             <div class="fs-4 fw-bold text-info mt-1">${sum.recommended || 0}</div>
           </div>
         </div>
@@ -4414,7 +4448,7 @@
               <tr>
                 <th>Applicant</th>
                 <th>Type &amp; Dates</th>
-                <th>Reason &amp; Approval Chain</th>
+                <th>Reason &amp; Approval Route</th>
                 <th>Status &amp; Stage</th>
                 <th class="text-end">Action</th>
               </tr>
@@ -4430,25 +4464,29 @@
                   steps.push(`<span class="${fCls}"><i class="bi ${lv.status === 'APPROVED' ? 'bi-patch-check-fill' : 'bi-x-circle-fill'} me-1"></i>${esc(lv.final_reviewer_name)}</span>`);
                 }
                 const desigBadge = lv.applicant_designation ? lv.applicant_designation : lv.applicant_role;
+                const isPuStu = lv.requester_category === 'PU_STUDENT';
                 return `
                   <tr>
                     <td>
                       <div class="fw-semibold">${esc(lv.applicant_name)}</div>
                       <div class="d-flex flex-wrap gap-1 mt-1">
                         <span class="badge text-bg-light border text-secondary">${esc(desigBadge)}</span>
-                        ${lv.grade ? `<span class="badge text-bg-light border text-muted">Class ${esc(lv.grade)}</span>` : ''}
+                        ${lv.grade ? `<span class="badge text-bg-light border text-muted">${esc(formatClassLabel(lv.grade))}</span>` : ''}
+                        ${isPuStu ? (lv.parent_confirmed
+                          ? `<span class="badge text-bg-success-subtle text-success-emphasis border border-success-subtle" title="${esc(lv.parent_contact_name || 'Parent')} ${esc(lv.parent_contact_phone || '')}"><i class="bi bi-telephone-check me-1"></i>Parent Confirmed</span>`
+                          : '<span class="badge text-bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="bi bi-exclamation-circle me-1"></i>Parent Confirmation Pending</span>') : ''}
                       </div>
                     </td>
                     <td>
                       <div class="fw-semibold small">${esc(lv.leave_type)} (${lv.total_days}d)</div>
-                      <div class="small text-muted font-monospace">${esc(lv.start_date)} → ${esc(lv.end_date)}</div>
+                      <div class="small text-muted font-monospace">${esc(lv.start_date)} &rarr; ${esc(lv.end_date)}</div>
                     </td>
-                    <td class="small" style="max-width: 300px;">
+                    <td class="small" style="max-width: 310px;">
                       <div>${esc(lv.reason)}</div>
                       <div class="text-muted mt-1" style="font-size: 0.74rem;">
                         <i class="bi bi-diagram-3 me-1"></i>${esc(lv.approval_chain || '')}
                       </div>
-                      ${steps.length ? `<div class="mt-1 d-flex flex-wrap gap-2" style="font-size: 0.73rem;">${steps.join('<span class="text-muted">→</span>')}</div>` : ''}
+                      ${steps.length ? `<div class="mt-1 d-flex flex-wrap gap-2" style="font-size: 0.73rem;">${steps.join('<span class="text-muted">&rarr;</span>')}</div>` : ''}
                     </td>
                     <td>
                       <span class="badge ${badgeColor(lv.status)}">${esc(lv.status)}</span>
@@ -4457,11 +4495,14 @@
                     <td class="text-end">
                       ${open ? `
                         <div class="d-inline-flex flex-wrap justify-content-end align-items-center gap-1">
+                          ${lv.can_verify_parent ? `<button type="button" class="btn btn-info btn-sm fw-semibold text-white btn-leave-act" data-id="${lv.id}" data-act="VERIFY_PARENT"><i class="bi bi-telephone-check me-1"></i>Verify Parent</button>` : ''}
                           ${lv.can_approve ? `<button type="button" class="btn btn-success btn-sm fw-semibold btn-leave-act" data-id="${lv.id}" data-act="APPROVE">${esc(lv.approve_label || 'Approve')}</button>` : ''}
                           ${lv.can_reject ? `<button type="button" class="btn btn-outline-danger btn-sm btn-leave-act" data-id="${lv.id}" data-act="REJECT">Reject</button>` : ''}
                           ${lv.can_cancel ? `<button type="button" class="btn btn-outline-secondary btn-sm btn-leave-act" data-id="${lv.id}" data-act="CANCEL">Cancel</button>` : ''}
-                          ${(!lv.can_approve && !lv.can_reject && !lv.can_cancel) ? `<span class="badge text-bg-light border text-muted">${esc(lv.is_self ? 'Self-Approval Blocked' : (lv.stage_label || 'Pending'))}</span>` : ''}
-                        </div>` : '<span class="text-muted small">Closed</span>'}
+                          ${(!lv.can_approve && !lv.can_reject && !lv.can_cancel && !lv.can_verify_parent) ? `<span class="badge text-bg-light border text-muted" title="${esc(lv.blocked_reason || '')}">${esc(lv.is_self ? 'Self-Approval Blocked' : (lv.blocked_reason || 'Awaiting Approver'))}</span>` : ''}
+                          ${lv.is_self && lv.can_cancel ? '<span class="badge text-bg-danger-subtle text-danger-emphasis border border-danger-subtle" style="font-size:0.68rem;">No Self-Approval</span>' : ''}
+                        </div>
+                      ` : `<span class="small text-muted">${esc(lv.final_at || '')}</span>`}
                     </td>
                   </tr>`;
               }).join('')}
@@ -4472,561 +4513,197 @@
     `;
   }
 
+  function updateApplyLeaveModalPreview() {
+    const lm = state.leaveMeta || {};
+    const wf = state.leaveWorkflow || state.school?.leave_workflow_config || {};
+    const el = String(lm.education_level || getEducationLevel() || 'K10_SCHOOL').toUpperCase();
+    const isCollege = (el === 'PU_COLLEGE' || el === 'DEGREE_COLLEGE' || el === 'COMPOSITE');
+    const thr = Number(wf.extended_days_threshold || 3);
+    const specTypes = new Set((wf.special_leave_types || ['MEDICAL', 'MATERNITY', 'EMERGENCY', 'SPECIAL', 'DUTY_OD']).map((x) => String(x).toUpperCase()));
 
-  function viewCollegeSuite() {
-    const cg = getCollegeGrants();
-    if (!cg.any) {
-      return '<div class="alert alert-warning rounded-4"><i class="bi bi-shield-lock me-2"></i>PU &amp; Degree College features are currently disabled for this institution by the Main Admin Team.</div>';
+    const lt = String(document.getElementById('leave-type')?.value || 'CASUAL').toUpperCase();
+    const sStr = document.getElementById('leave-start')?.value || '';
+    const eStr = document.getElementById('leave-end')?.value || '';
+    let days = 1;
+    if (sStr && eStr) {
+      const diff = Math.round((new Date(eStr) - new Date(sStr)) / 86400000) + 1;
+      if (!Number.isNaN(diff) && diff >= 1) days = (lt === 'HALF_DAY' && diff === 1) ? 0.5 : diff;
     }
-    const mgmt = canEditAdminOrMgmt();
-    const editable = canEditStaff();
-    const ov = state.collegeOverview || { grants: cg, college_cohorts: [], subjects: [], students: [], tests: [], summary: {} };
-    const cat = state.collegeCatalog || { pu_streams: {}, degree_programs: {}, ugc_scale: [] };
-    const sum = ov.summary || {};
+    const isExt = days > thr;
+    const isSpec = specTypes.has(lt);
+    const roleView = state.roleView;
+    const tier = String(lm.viewer_tier || '').toUpperCase();
 
-    const availableTabs = [];
-    if (cg.pu || cg.deg) availableTabs.push({ id: 'streams', label: 'Streams & Subjects', icon: 'bi-diagram-3-fill' });
-    if (cg.acad) availableTabs.push({ id: 'academics', label: 'IA + SEE & SGPA', icon: 'bi-calculator-fill' });
-    if (cg.comp) availableTabs.push({ id: 'compliance', label: '75% Eligibility, Hall Tickets & Outcomes', icon: 'bi-patch-check-fill' });
-    if (!availableTabs.length) availableTabs.push({ id: 'streams', label: 'Streams & Subjects', icon: 'bi-diagram-3-fill' });
+    const gNow = String(state.activeGrade || '');
+    const isPuStudent = roleView === 'student' && (el === 'PU_COLLEGE' || (el === 'COMPOSITE' && /puc/i.test(gNow)));
+    const isDegStudent = roleView === 'student' && (el === 'DEGREE_COLLEGE' || (el === 'COMPOSITE' && !isPuStudent && !/^\d{1,2}-/.test(gNow)));
 
-    const activeSub = availableTabs.some((t) => t.id === state.collegeSubTab) ? state.collegeSubTab : availableTabs[0].id;
-    state.collegeSubTab = activeSub;
+    const puWrap = document.getElementById('leave-pu-parent-wrap');
+    if (puWrap) puWrap.classList.toggle('d-none', !isPuStudent);
 
-    const mode = (!cg.pu && cg.deg) ? 'DEGREE' : ((!cg.deg && cg.pu) ? 'PU' : (state.collegeCatalogMode || 'PU'));
-    state.collegeCatalogMode = mode;
+    let routeTxt = 'Auto-routed by institution type & role';
+    if (isCollege) {
+      if (isPuStudent) {
+        routeTxt = isExt
+          ? `Parent/Guardian Confirmation → Class Teacher / Mentor → HOD / Principal (Extended > ${thr}d)`
+          : 'Parent/Guardian Confirmation → Class Teacher / Mentor';
+      } else if (isDegStudent) {
+        routeTxt = (isExt || isSpec)
+          ? `Faculty Mentor / Advisor or HOD → Principal or Dean (${isSpec ? 'Special' : `Extended > ${thr}d`})`
+          : 'Faculty Mentor / Advisor or HOD';
+      } else if (roleView === 'teacher') {
+        if (lm.viewer_is_hod || tier === 'HOD') {
+          routeTxt = 'Principal or Vice-Principal (HOD Leave)';
+        } else {
+          routeTxt = (isExt || isSpec)
+            ? `HOD → Principal or Vice-Principal (${isSpec ? 'Special' : `Extended > ${thr}d`})`
+            : 'HOD';
+        }
+      } else {
+        if (tier === 'PRINCIPAL') routeTxt = 'Management, Trust, or Governing Body (Self-approval blocked)';
+        else if (tier === 'VICE_PRINCIPAL') routeTxt = 'Principal or Authorized Management Member (Self-approval blocked)';
+        else if (tier === 'HOD') routeTxt = 'Principal or Vice-Principal';
+        else routeTxt = 'Reporting Manager or HR → Authorized Management Member';
+      }
+    } else {
+      if (roleView === 'student') routeTxt = isExt ? `Class Teacher → Principal / VP (> ${thr}d)` : 'Class Teacher';
+      else if (roleView === 'teacher') routeTxt = isExt ? `Sub-Coordinator → HR → Principal / VP (> ${thr}d)` : 'Sub-Coordinator → HR';
+      else if (tier === 'PRINCIPAL') routeTxt = 'Vice-Principal (Self-approval blocked)';
+      else if (tier === 'VICE_PRINCIPAL') routeTxt = 'Principal (Self-approval blocked)';
+      else if (tier === 'HR') routeTxt = 'Principal / Vice-Principal';
+      else routeTxt = isExt ? `HR → Principal / VP (> ${thr}d)` : 'HR';
+    }
 
-    const cohortBadge = (c) => {
-      const lv = String(c.program_level || 'SCHOOL').toUpperCase();
-      if (lv === 'PU') return '<span class="badge text-bg-info">PU</span>';
-      if (lv === 'DEGREE') return '<span class="badge text-bg-primary">DEGREE</span>';
-      return '<span class="badge text-bg-secondary">SCHOOL</span>';
-    };
+    const prevEl = document.getElementById('leave-flow-preview');
+    if (prevEl) {
+      prevEl.innerHTML = `<i class="bi bi-diagram-3 text-primary me-1"></i><strong>${days} day(s)</strong> • Approval Route: <strong>${esc(routeTxt)}</strong>`;
+    }
+  }
 
-    const subTypeBadge = (t) => ({
-      CORE: 'text-bg-primary-subtle text-primary-emphasis',
-      LANGUAGE: 'text-bg-success-subtle text-success-emphasis',
-      LAB_PRACTICAL: 'text-bg-warning-subtle text-warning-emphasis',
-      ELECTIVE: 'text-bg-info-subtle text-info-emphasis',
-      SEC_SKILL: 'text-bg-secondary-subtle text-secondary-emphasis',
-      AECC: 'text-bg-light border text-dark',
-      PROJECT: 'text-bg-danger-subtle text-danger-emphasis',
-    }[String(t || 'CORE').toUpperCase()] || 'text-bg-light border text-dark');
+  function openApplyLeaveModal() {
+    document.getElementById('form-apply-leave')?.reset();
+    document.getElementById('leave-start').value = todayIso();
+    document.getElementById('leave-end').value = todayIso();
+    updateApplyLeaveModalPreview();
+    showModal('applyLeaveModal');
+  }
 
-    const renderStreamsSubTab = () => {
-      const cohorts = ov.college_cohorts || [];
-      const streamObj = mode === 'PU' ? (cat.pu_streams || {}) : (cat.degree_programs || {});
-      const streamKeys = Object.keys(streamObj);
-      const selStream = streamObj[state.collegeCatalogStream] ? state.collegeCatalogStream : (streamKeys[0] || '');
-      state.collegeCatalogStream = selStream;
-      const activeStreamData = streamObj[selStream] || { label: '', combinations: {} };
-      const combEntries = Object.entries(activeStreamData.combinations || {});
+  async function openLeaveWorkflowModal() {
+    const sid = state.school?.id;
+    if (!sid) return;
+    const bodyEl = document.getElementById('lwf-modal-body');
+    if (bodyEl) bodyEl.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary mb-2"></div><div class="small text-muted">Loading workflow configuration &amp; approvers…</div></div>';
+    showModal('leaveWorkflowConfigModal');
+    try {
+      const data = await api(`/schools/${sid}/leave-workflow`);
+      state.leaveWorkflowData = data;
+      renderLeaveWorkflowModalBody(data);
+    } catch (err) {
+      if (bodyEl) bodyEl.innerHTML = `<div class="alert alert-danger mb-0">${esc(err.message)}</div>`;
+    }
+  }
 
+  function renderLeaveWorkflowModalBody(data) {
+    const bodyEl = document.getElementById('lwf-modal-body');
+    if (!bodyEl || !data) return;
+    const el = String(data.education_level || 'K10_SCHOOL').toUpperCase();
+    const wf = data.workflow || {};
+    const assign = wf.approver_assignments || {};
+    const cands = data.candidates || { faculty: [], management: [], all: [] };
+    const isCollege = (el === 'PU_COLLEGE' || el === 'DEGREE_COLLEGE' || el === 'COMPOSITE');
+    const specSet = new Set((wf.special_leave_types || []).map((x) => String(x).toUpperCase()));
+
+    document.getElementById('lwf-modal-title').innerHTML = `<i class="bi bi-sliders2-vertical text-primary me-2"></i>Leave Workflow &amp; Approver Assignments (${esc(el.replace('_', ' '))})`;
+
+    const renderApproverGroup = (bucketKey, title, desc, list) => {
+      const picked = new Set(assign[bucketKey] || []);
       return `
-        <div class="row g-4">
-          <div class="col-lg-5 d-flex flex-column gap-3">
-            <div class="card border-0 shadow-sm rounded-4">
-              <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <span class="fw-bold small text-uppercase text-muted"><i class="bi bi-collection-fill text-primary me-1"></i>Campus PU &amp; Degree Batches (${cohorts.length})</span>
-                ${mgmt ? `<button type="button" id="btn-open-college-cohort" class="btn btn-primary btn-sm fw-semibold"><i class="bi bi-plus-lg me-1"></i>New Batch</button>` : ''}
-              </div>
-              <div class="card-body">
-                ${cohorts.length === 0 ? `
-                  <div class="text-center py-4 text-muted small">
-                    No PU or Degree stream batches created yet.${mgmt ? ' Click <strong>New Batch</strong> to provision 1st/2nd PUC or UG Semester batches with stream subjects.' : ''}
-                  </div>
-                ` : `<div class="d-grid gap-2">
-                  ${cohorts.map((c) => {
-                    const isCur = c.label === state.activeGrade;
-                    return `
-                      <div class="p-2 px-3 rounded-3 border ${isCur ? 'border-primary bg-primary-subtle' : 'bg-light'} d-flex justify-content-between align-items-center gap-2">
-                        <div class="min-w-0">
-                          <div class="d-flex align-items-center gap-2">
-                            ${cohortBadge(c)}
-                            <span class="fw-bold small text-dark text-truncate">${esc(c.label)}</span>
-                          </div>
-                          <div class="text-muted" style="font-size: 0.74rem;">
-                            ${esc(c.stream || 'Stream')} ${c.combination ? `• ${esc(c.combination)}` : ''} ${c.semester_no ? `• Sem ${c.semester_no}` : ''}
-                          </div>
-                        </div>
-                        <button type="button" class="btn btn-sm ${isCur ? 'btn-primary' : 'btn-outline-primary'} fw-semibold btn-switch-college-cohort" data-grade="${esc(c.label)}" ${isCur ? 'disabled' : ''}>
-                          ${isCur ? 'Active' : 'Open'}
-                        </button>
-                      </div>`;
-                  }).join('')}
-                </div>`}
-              </div>
+        <div class="col-md-6">
+          <div class="border rounded-3 p-3 bg-white h-100">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <div class="fw-bold small text-dark">${title}</div>
+              <span class="badge text-bg-light border text-secondary">${picked.size} assigned</span>
             </div>
-
-            <div class="card border-0 shadow-sm rounded-4">
-              <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <span class="fw-bold small text-uppercase text-muted"><i class="bi bi-book-fill text-success me-1"></i>Active Batch Subjects: ${esc(state.activeGrade)}</span>
-                <span class="badge text-bg-light border text-dark">${(ov.subjects || []).length} Subjects • ${sum.total_credits || 0} Cr</span>
+            <div class="text-muted mb-2" style="font-size:0.73rem;">${desc}</div>
+            ${list.length === 0 ? `
+              <div class="small text-muted fst-italic py-2">No members added in this directory yet. Add faculty/management members first, or leave empty to auto-match by designation.</div>
+            ` : `
+              <div class="d-flex flex-column gap-1" style="max-height: 145px; overflow-y: auto;">
+                ${list.map((c) => `
+                  <label class="d-flex align-items-center gap-2 p-1 px-2 rounded-2 bg-light border cursor-pointer small">
+                    <input type="checkbox" class="form-check-input mt-0 lwf-approver-chk" data-bucket="${bucketKey}" value="${esc(c.ref)}" ${picked.has(c.ref) ? 'checked' : ''} />
+                    <span class="text-truncate"><strong>${esc(c.full_name)}</strong> <span class="text-muted">(${esc(c.subtitle)})</span></span>
+                  </label>`).join('')}
               </div>
-              <div class="table-responsive">
-                <table class="table table-sm align-middle mb-0 small">
-                  <thead class="table-light">
-                    <tr><th>Code / Subject</th><th>Type</th><th class="text-center">IA/SEE</th><th class="text-end">Cr</th></tr>
-                  </thead>
-                  <tbody>
-                    ${(ov.subjects || []).length === 0 ? `
-                      <tr><td colspan="4" class="text-center py-4 text-muted">No subjects configured yet. Apply a stream from the catalog on the right.</td></tr>
-                    ` : (ov.subjects || []).map((s) => `
-                      <tr>
-                        <td>
-                          <div class="fw-semibold text-dark">${esc(s.name)}</div>
-                          ${s.subject_code ? `<span class="font-monospace text-muted" style="font-size:0.7rem;">${esc(s.subject_code)}</span>` : ''}
-                        </td>
-                        <td><span class="badge ${subTypeBadge(s.subject_type)}" style="font-size:0.66rem;">${esc(String(s.subject_type || 'CORE').replace('_', ' '))}</span></td>
-                        <td class="text-center font-monospace">${s.internal_max || 0}/${s.external_max || s.default_total_marks}</td>
-                        <td class="text-end fw-bold">${s.credits || 0}</td>
-                      </tr>`).join('')}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            `}
           </div>
-
-          <div class="col-lg-7">
-            <div class="card border-0 shadow-sm rounded-4 h-100">
-              <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <div>
-                  <div class="fw-bold small text-uppercase text-muted"><i class="bi bi-journal-bookmark-fill text-info me-1"></i>Stream &amp; Program Subject Catalog</div>
-                  <div class="small text-muted">Explore curated Indian PU &amp; UG CBCS subjects across every stream</div>
-                </div>
-                <div class="btn-group btn-group-sm" role="group">
-                  ${cg.pu ? `<button type="button" class="btn ${mode === 'PU' ? 'btn-primary' : 'btn-outline-secondary'} fw-semibold btn-col-cat-mode" data-mode="PU">PU College (11–12)</button>` : ''}
-                  ${cg.deg ? `<button type="button" class="btn ${mode === 'DEGREE' ? 'btn-primary' : 'btn-outline-secondary'} fw-semibold btn-col-cat-mode" data-mode="DEGREE">Degree College (UG)</button>` : ''}
-                </div>
-              </div>
-              <div class="card-body">
-                <div class="d-flex flex-wrap gap-1 mb-3">
-                  ${streamKeys.map((sk) => `
-                    <button type="button" class="btn btn-sm ${sk === selStream ? 'btn-dark' : 'btn-light border'} fw-semibold btn-col-cat-stream" data-stream="${esc(sk)}">
-                      ${esc(sk)}
-                    </button>`).join('')}
-                </div>
-
-                <div class="d-grid gap-3">
-                  ${combEntries.map(([cKey, cVal]) => {
-                    const subsList = mode === 'PU' ? (cVal.subjects || []) : (cVal.sem1_2 || []);
-                    const midList = mode === 'DEGREE' ? (cVal.sem3_4 || []) : [];
-                    const lateList = mode === 'DEGREE' ? (cVal.sem5_plus || []) : [];
-                    return `
-                      <div class="p-3 rounded-3 border bg-light">
-                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-                          <div>
-                            <div class="fw-bold text-dark">${esc(mode === 'PU' ? cVal.title : `${selStream} — ${cKey}`)}</div>
-                            ${mode === 'PU' && cVal.prep_tracks ? `<div class="small text-muted">Prep Tracks: ${cVal.prep_tracks.map((p) => `<span class="badge text-bg-white border text-secondary me-1">${esc(p)}</span>`).join('')}</div>` : ''}
-                          </div>
-                          ${mgmt ? `
-                            <div class="d-flex flex-wrap gap-1">
-                              <button type="button" class="btn btn-outline-primary btn-sm fw-semibold btn-apply-stream-subs"
-                                      data-level="${mode}" data-stream="${esc(selStream)}" data-comb="${esc(cKey)}" data-sem="${mode === 'DEGREE' ? '1' : '0'}">
-                                <i class="bi bi-magic me-1"></i>Apply to ${esc(state.activeGrade)}
-                              </button>
-                            </div>` : ''}
-                        </div>
-
-                        ${mode === 'PU' ? `
-                          <div class="d-flex flex-wrap gap-1">
-                            ${subsList.map((s) => `
-                              <span class="badge text-bg-white border text-dark px-2 py-1" style="font-size:0.74rem;">
-                                <span class="font-monospace text-primary me-1">${esc(s.subject_code)}</span>
-                                ${esc(s.name)} <span class="text-muted">(${s.internal_max}+${s.external_max})</span>
-                              </span>`).join('')}
-                          </div>
-                        ` : `
-                          <div class="small">
-                            <div class="fw-semibold text-muted mb-1">Semesters 1–2 (Foundation):</div>
-                            <div class="d-flex flex-wrap gap-1 mb-2">
-                              ${subsList.map((s) => `<span class="badge text-bg-white border text-dark">${esc(s.subject_code)} ${esc(s.name)} (${s.credits}Cr)</span>`).join('')}
-                            </div>
-                            <div class="fw-semibold text-muted mb-1">Semesters 3–4 (Core Intermediate):</div>
-                            <div class="d-flex flex-wrap gap-1 mb-2">
-                              ${midList.map((s) => `<span class="badge text-bg-white border text-dark">${esc(s.subject_code)} ${esc(s.name)} (${s.credits}Cr)</span>`).join('')}
-                            </div>
-                            <div class="fw-semibold text-muted mb-1">Semesters 5–6+ (Specialization &amp; Capstone):</div>
-                            <div class="d-flex flex-wrap gap-1">
-                              ${lateList.map((s) => `<span class="badge text-bg-white border text-dark">${esc(s.subject_code)} ${esc(s.name)} (${s.credits}Cr)</span>`).join('')}
-                            </div>
-                          </div>
-                        `}
-                      </div>`;
-                  }).join('')}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
+        </div>`;
     };
 
-    const renderAcademicsSubTab = () => {
-      const tests = ov.tests || [];
-      const activeTest = ov.active_test;
-      const rows = ov.students || [];
-      const scale = cat.ugc_scale || [];
+    const allLeaveTypes = [
+      { k: 'MEDICAL', lbl: 'Medical' },
+      { k: 'MATERNITY', lbl: 'Maternity' },
+      { k: 'EMERGENCY', lbl: 'Emergency' },
+      { k: 'SPECIAL', lbl: 'Special' },
+      { k: 'DUTY_OD', lbl: 'On-Duty (OD)' },
+      { k: 'EXAM', lbl: 'Exam / Study' },
+      { k: 'EARNED', lbl: 'Earned' },
+    ];
 
-      return `
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <label class="small fw-bold text-muted">Active Exam / Assessment:</label>
-            <select id="col-exam-select" class="form-select form-select-sm fw-bold" style="width: auto; min-width: 190px;">
-              ${tests.length ? tests.map((t) => `<option value="${t.id}" ${activeTest && t.id === activeTest.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('') : '<option value="">No Assessments Yet</option>'}
-            </select>
-            ${editable ? `
-              <button type="button" id="btn-col-open-marks-grid" class="btn btn-success btn-sm fw-semibold" ${activeTest && rows.length ? '' : 'disabled'}>
-                <i class="bi bi-grid-3x3-gap-fill me-1"></i>Excel IA/SEE Grid
-              </button>` : ''}
-          </div>
-          <div class="d-flex flex-wrap gap-1 small">
-            ${scale.slice(0, 6).map((sc) => `<span class="badge text-bg-light border text-dark">${esc(sc.grade)}=${sc.point} (${sc.min_pct}%+)</span>`).join('')}
-          </div>
-        </div>
-
-        <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
-          <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0 small">
-              <thead class="table-light">
-                <tr>
-                  <th>Roll</th>
-                  <th>Student</th>
-                  <th>Subject Marks (IA + SEE / Practical)</th>
-                  <th>Credits</th>
-                  <th>SGPA (10-Pt)</th>
-                  <th>Standing / Grade</th>
-                  ${editable ? '<th class="text-end">Action</th>' : ''}
-                </tr>
-              </thead>
-              <tbody>
-                ${rows.length === 0 ? `
-                  <tr><td colspan="${editable ? 7 : 6}" class="text-center py-5 text-muted">No students enrolled in ${esc(state.activeGrade)} yet.</td></tr>
-                ` : rows.map((row) => {
-                  const r = row.report || {};
-                  const showRaw = r.show_raw_marks !== false;
-                  return `
-                    <tr>
-                      <td class="fw-bold font-monospace">${esc(row.roll_no)}</td>
-                      <td>
-                        <div class="fw-semibold text-dark">${esc(row.full_name)}</div>
-                        <div class="text-muted" style="font-size:0.72rem;">${esc(row.record?.stream || ov.active_cohort?.stream || state.activeGrade)}</div>
-                      </td>
-                      <td>
-                        <div class="d-flex flex-wrap gap-1">
-                          ${(r.subjects || []).map((s) => `
-                            <span class="badge text-bg-light border text-dark">
-                              ${esc(s.subject_code || s.subject_name.slice(0, 8))}:
-                              ${showRaw && s.entered ? (s.internal_marks != null || s.external_marks != null ? `<span class="font-monospace">${s.internal_marks ?? 0}+${s.external_marks ?? 0}=${s.obtained_marks}</span>` : `<span class="font-monospace">${s.obtained_marks}/${s.total_marks}</span>`) : ''}
-                              <strong class="${s.ugc_grade === 'F' ? 'text-danger' : 'text-primary'} ms-1">${esc(s.ugc_grade || s.grade)}</strong>
-                            </span>`).join('')}
-                        </div>
-                      </td>
-                      <td class="font-monospace fw-semibold">${r.earned_credits || 0}/${r.total_credits || 0}</td>
-                      <td>
-                        ${r.sgpa != null ? `<span class="badge text-bg-primary px-2 py-1 fs-6">${r.sgpa}</span>` : '<span class="text-muted">—</span>'}
-                      </td>
-                      <td>
-                        <span class="badge ${gradeBadgeClass(r.overall_grade)}">${esc(r.overall_grade || 'N/A')}</span>
-                        <div class="text-muted" style="font-size:0.72rem;">${esc(r.pu_standing || 'Pending')}</div>
-                      </td>
-                      ${editable ? `
-                        <td class="text-end">
-                          <button type="button" class="btn btn-primary btn-sm fw-semibold btn-open-marks" data-stu-id="${row.student_id}" ${activeTest ? '' : 'disabled'}>
-                            <i class="bi bi-pencil-square me-1"></i>IA / SEE Marks
-                          </button>
-                        </td>` : ''}
-                    </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    };
-
-    const renderComplianceSubTab = () => {
-      const rows = ov.students || [];
-      const eligBadge = (st) => ({
-        ELIGIBLE: 'text-bg-success',
-        CONDONATION: 'text-bg-warning',
-        SHORTAGE: 'text-bg-danger',
-      }[st] || 'text-bg-secondary');
-
-      const htBadge = (st) => ({
-        READY: 'text-bg-success-subtle text-success-emphasis border border-success-subtle',
-        ISSUED: 'text-bg-success',
-        CONDONED: 'text-bg-info',
-        CONDONATION_REQ: 'text-bg-warning-subtle text-warning-emphasis border border-warning-subtle',
-        HOLD: 'text-bg-danger',
-        HOLD_SHORTAGE: 'text-bg-danger-subtle text-danger-emphasis border border-danger-subtle',
-      }[st] || 'text-bg-light border text-dark');
-
-      return `
-        <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
-          <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <div>
-              <span class="fw-bold small text-uppercase text-muted"><i class="bi bi-shield-check text-success me-1"></i>75% Mandatory Attendance Eligibility, Hall Tickets, Electives &amp; Outcomes</span>
-              <div class="small text-muted">≥ 75% Eligible • 65%–74.9% Condonation • &lt; 65% Attendance Shortage Hold</div>
-            </div>
-          </div>
-          <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0 small">
-              <thead class="table-light">
-                <tr>
-                  <th>Roll &amp; Student</th>
-                  <th>Attendance (75% Rule)</th>
-                  <th>Hall Ticket</th>
-                  <th>Elective / 2nd Lang / Mentor</th>
-                  <th>Project / Prep / Placement</th>
-                  <th class="text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${rows.length === 0 ? `
-                  <tr><td colspan="6" class="text-center py-5 text-muted">No students enrolled in ${esc(state.activeGrade)} yet.</td></tr>
-                ` : rows.map((row) => {
-                  const rec = row.record || {};
-                  return `
-                    <tr>
-                      <td>
-                        <div class="fw-semibold text-dark"><span class="font-monospace text-muted me-1">#${esc(row.roll_no)}</span>${esc(row.full_name)}</div>
-                        <div class="text-muted" style="font-size:0.72rem;">${esc(rec.combination || ov.active_cohort?.combination || state.activeGrade)}</div>
-                      </td>
-                      <td>
-                        <div class="d-flex align-items-center gap-2">
-                          <span class="fw-bold font-monospace">${row.attendance_pct}%</span>
-                          <span class="badge ${eligBadge(row.attendance_eligibility)}">${esc(row.attendance_eligibility)}</span>
-                        </div>
-                        <div class="text-muted" style="font-size:0.7rem;">${row.attendance_days} logged day(s)</div>
-                      </td>
-                      <td>
-                        <span class="badge ${htBadge(row.effective_hall_ticket)}">${esc(String(row.effective_hall_ticket || '').replace('_', ' '))}</span>
-                      </td>
-                      <td>
-                        <div>${rec.open_elective ? `<strong>OE:</strong> ${esc(rec.open_elective)}` : '<span class="text-muted">Elective: —</span>'}</div>
-                        <div class="text-muted" style="font-size:0.73rem;">
-                          ${rec.second_language ? `Lang: ${esc(rec.second_language)} • ` : ''}${rec.mentor_name ? `Mentor: ${esc(rec.mentor_name)}` : 'Mentor: —'}
-                        </div>
-                      </td>
-                      <td>
-                        ${rec.exam_prep_track ? `<span class="badge text-bg-info-subtle text-info-emphasis me-1">${esc(rec.exam_prep_track)}</span>` : ''}
-                        ${rec.placement_status && rec.placement_status !== 'NOT_APPLICABLE' ? `<span class="badge text-bg-success-subtle text-success-emphasis">${esc(rec.placement_status.replace('_', ' '))}</span>` : ''}
-                        ${rec.project_title ? `<div class="text-truncate text-dark mt-1" style="max-width:190px;" title="${esc(rec.project_title)}"><i class="bi bi-folder2-open me-1 text-primary"></i>${esc(rec.project_title)}</div>` : ''}
-                        ${rec.internship_org ? `<div class="text-muted" style="font-size:0.72rem;">Intern: ${esc(rec.internship_org)}</div>` : ''}
-                      </td>
-                      <td class="text-end">
-                        <div class="btn-group btn-group-sm">
-                          <button type="button" class="btn btn-outline-success btn-preview-hall-ticket" data-stu-id="${row.student_id}" title="Hall Ticket Preview">
-                            <i class="bi bi-card-heading me-1"></i>Hall Ticket
-                          </button>
-                          ${editable ? `
-                            <button type="button" class="btn btn-outline-primary btn-edit-college-rec" data-stu-id="${row.student_id}" title="Edit Electives / Outcomes">
-                              <i class="bi bi-pencil"></i>
-                            </button>` : ''}
-                        </div>
-                      </td>
-                    </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    };
-
-    return `
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <div>
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <h4 class="fw-bold mb-0">PU &amp; Degree College Workspace</h4>
-            <span class="badge text-bg-primary-subtle text-primary-emphasis border border-primary-subtle">${esc(state.activeGrade)}</span>
-          </div>
-          <div class="small text-muted">Streams, subject catalogs, IA+SEE &amp; SGPA gradebooks, 75% eligibility, hall tickets, electives &amp; placements</div>
-        </div>
-        <ul class="nav nav-pills bg-white p-1 rounded-3 border">
-          ${availableTabs.map((tb) => `
-            <li class="nav-item">
-              <button type="button" class="nav-link py-1 px-3 small fw-bold btn-college-subtab ${activeSub === tb.id ? 'active' : ''}" data-subtab="${tb.id}">
-                <i class="bi ${tb.icon} me-1"></i>${esc(tb.label)}
-              </button>
-            </li>`).join('')}
-        </ul>
+    bodyEl.innerHTML = `
+      <div class="alert alert-info py-2 px-3 small rounded-3 d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <span><i class="bi bi-building-check me-1"></i>Detected Institution Type: <strong>${esc(el.replace('_', ' '))}</strong> — Leave approval routes automatically match this institution type.</span>
+        <span class="badge text-bg-primary">Configured by: ${esc(data.viewer_designation || data.viewer_tier || 'Principal / VP')}</span>
       </div>
 
-      <div class="row g-3 mb-4">
-        <div class="col-6 col-md-3">
-          <div class="card sl-kpi-card"><div class="card-body py-3">
-            <div class="small text-muted fw-semibold">PU / Degree Batches</div>
-            <div class="fs-4 fw-bold text-primary">${sum.college_cohort_count || 0}</div>
-            <div class="small text-muted">${(ov.subjects || []).length} subjects • ${sum.total_credits || 0} credits</div>
-          </div></div>
-        </div>
-        <div class="col-6 col-md-3">
-          <div class="card sl-kpi-card"><div class="card-body py-3">
-            <div class="small text-muted fw-semibold">75%+ Exam Eligible</div>
-            <div class="fs-4 fw-bold text-success">${sum.eligible_count || 0}/${sum.total_students || 0}</div>
-            <div class="small text-muted">Board / University criteria</div>
-          </div></div>
-        </div>
-        <div class="col-6 col-md-3">
-          <div class="card sl-kpi-card"><div class="card-body py-3">
-            <div class="small text-muted fw-semibold">Condonation / Shortage</div>
-            <div class="fs-4 fw-bold ${(sum.shortage_count || 0) > 0 ? 'text-danger' : 'text-warning'}">${sum.condonation_count || 0} / ${sum.shortage_count || 0}</div>
-            <div class="small text-muted">65–74% / &lt;65% attendance</div>
-          </div></div>
-        </div>
-        <div class="col-6 col-md-3">
-          <div class="card sl-kpi-card"><div class="card-body py-3">
-            <div class="small text-muted fw-semibold">Batch Average SGPA</div>
-            <div class="fs-4 fw-bold text-info">${sum.avg_sgpa != null ? sum.avg_sgpa : '—'}</div>
-            <div class="small text-muted">UGC 10-Point CBCS Scale</div>
-          </div></div>
+      <div class="border rounded-3 p-3 bg-light mb-3">
+        <div class="fw-bold small text-uppercase text-primary mb-2">1. Escalation Thresholds &amp; Policy Rules</div>
+        <div class="row g-3 align-items-center">
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">Extended Leave Threshold (Days) *</label>
+            <input type="number" id="lwf-extended-days" class="form-control form-control-sm" min="1" max="30" value="${Number(wf.extended_days_threshold || 3)}" required />
+            <div class="text-muted" style="font-size:0.72rem;">Requests longer than this number of days escalate to the 2nd tier.</div>
+          </div>
+          <div class="col-md-8">
+            <label class="form-label small fw-semibold mb-1">Special Leave Types (Auto-Escalate to Principal / VP / Dean)</label>
+            <div class="d-flex flex-wrap gap-2">
+              ${allLeaveTypes.map((lt) => `
+                <label class="badge text-bg-white border text-dark py-2 px-2 d-inline-flex align-items-center gap-1 cursor-pointer">
+                  <input type="checkbox" class="form-check-input mt-0 lwf-spec-chk" value="${lt.k}" ${specSet.has(lt.k) ? 'checked' : ''} />
+                  <span>${lt.lbl}</span>
+                </label>`).join('')}
+            </div>
+          </div>
+          ${(el === 'PU_COLLEGE' || el === 'COMPOSITE') ? `
+            <div class="col-12">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="lwf-pu-parent-req" ${wf.pu_require_parent_confirmation !== false ? 'checked' : ''} />
+                <label class="form-check-label small fw-semibold" for="lwf-pu-parent-req">
+                  Require Parent / Guardian Request or Confirmation on PU Student Leave
+                </label>
+              </div>
+            </div>` : ''}
         </div>
       </div>
 
-      ${activeSub === 'streams' ? renderStreamsSubTab() : (activeSub === 'academics' ? renderAcademicsSubTab() : renderComplianceSubTab())}
+      <div class="mb-2 d-flex justify-content-between align-items-center">
+        <span class="fw-bold small text-uppercase text-primary">2. Assign Specific Approvers (Leave empty to auto-match by designation)</span>
+      </div>
+      <div class="row g-3">
+        ${isCollege ? `
+          ${renderApproverGroup('hod_approvers', 'HOD Approvers', 'Approve Lecturer leaves, Degree student L1, and extended PU student leaves (auto-syncs HOD badge).', cands.all)}
+          ${renderApproverGroup('mentor_approvers', 'Faculty Mentors / Class Teachers', 'First-level approvers for PU & Degree student leave requests.', cands.faculty)}
+          ${renderApproverGroup('reporting_mgr_hr_approvers', 'Reporting Manager / HR Approvers', 'First-level approvers for Management & Administrative Staff leaves.', cands.management)}
+          ${renderApproverGroup('authorized_mgmt_approvers', 'Authorized Management Members', 'Approve Vice-Principal leaves and final-approve Management / Admin Staff leaves.', cands.management)}
+          ${renderApproverGroup('trust_body_approvers', 'Management / Trust / Governing Body', 'Approvers for Principal leave requests (Principal can never self-approve).', cands.management)}
+          ${(el === 'DEGREE_COLLEGE' || el === 'COMPOSITE') ? renderApproverGroup('dean_approvers', 'Dean Approvers (Degree College)', 'Escalation approvers alongside Principal for extended or special Degree student leaves.', cands.all) : ''}
+        ` : `
+          ${renderApproverGroup('sub_coordinator_approvers', 'Sub-Coordinator Approvers', 'First-level approvers for Teacher leaves in K-10 School.', cands.all)}
+          ${renderApproverGroup('reporting_mgr_hr_approvers', 'HR Approvers', 'Approve Management Staff & Teacher leaves.', cands.management)}
+        `}
+      </div>
     `;
   }
-
-  function refreshCollegeCohortModalFields() {
-    const cat = state.collegeCatalog || { pu_streams: {}, degree_programs: {} };
-    const lvl = document.getElementById('cc-level')?.value || 'PU';
-    const yearSel = document.getElementById('cc-year-sem');
-    const streamSel = document.getElementById('cc-stream');
-    const combSel = document.getElementById('cc-combination');
-    const langWrap = document.getElementById('cc-lang2-wrap');
-    const previewEl = document.getElementById('cc-subjects-preview');
-
-    if (langWrap) langWrap.classList.toggle('d-none', lvl !== 'PU');
-
-    if (yearSel) {
-      const curY = yearSel.value;
-      if (lvl === 'PU') {
-        yearSel.innerHTML = '<option value="1">1st PUC (Class 11)</option><option value="2">2nd PUC (Class 12)</option>';
-        if (curY === '1' || curY === '2') yearSel.value = curY;
-      } else {
-        yearSel.innerHTML = Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}">Semester ${i + 1} (Year ${Math.ceil((i + 1) / 2)})</option>`).join('');
-        if (Number(curY) >= 1 && Number(curY) <= 8) yearSel.value = curY;
-      }
-    }
-
-    const catalogObj = lvl === 'PU' ? (cat.pu_streams || {}) : (cat.degree_programs || {});
-    const streams = Object.keys(catalogObj);
-    if (streamSel) {
-      const prevS = streamSel.value;
-      streamSel.innerHTML = streams.map((s) => `<option value="${esc(s)}">${esc(catalogObj[s]?.label || s)}</option>`).join('');
-      if (streams.includes(prevS)) streamSel.value = prevS;
-    }
-
-    const activeStream = streamSel?.value || streams[0] || '';
-    const combsObj = catalogObj[activeStream]?.combinations || {};
-    const combs = Object.keys(combsObj);
-    if (combSel) {
-      const prevC = combSel.value;
-      combSel.innerHTML = combs.map((c) => `<option value="${esc(c)}">${esc(lvl === 'PU' ? (combsObj[c]?.title || c) : c)}</option>`).join('');
-      if (combs.includes(prevC)) combSel.value = prevC;
-    }
-
-    const activeComb = combSel?.value || combs[0] || '';
-    const semVal = Number(yearSel?.value || 1);
-    let subs = [];
-    if (lvl === 'PU') {
-      subs = combsObj[activeComb]?.subjects || [];
-    } else {
-      const band = semVal <= 2 ? 'sem1_2' : (semVal <= 4 ? 'sem3_4' : 'sem5_plus');
-      subs = combsObj[activeComb]?.[band] || [];
-    }
-    if (previewEl) {
-      previewEl.innerHTML = subs.length
-        ? subs.map((s) => `<span class="badge text-bg-white border text-dark"><span class="font-monospace text-primary me-1">${esc(s.subject_code)}</span>${esc(s.name)} (${s.internal_max}+${s.external_max}${s.credits ? `, ${s.credits}Cr` : ''})</span>`).join('')
-        : '<span class="small text-muted">Select a stream and combination to preview subjects.</span>';
-    }
-  }
-
-  function openCollegeCohortModal() {
-    const cg = getCollegeGrants();
-    const lvlSel = document.getElementById('cc-level');
-    if (lvlSel) {
-      const opts = [];
-      if (cg.pu) opts.push('<option value="PU">PU College (1st / 2nd PUC)</option>');
-      if (cg.deg) opts.push('<option value="DEGREE">Degree College (UG Semesters 1–8)</option>');
-      if (!opts.length) opts.push('<option value="PU">PU College</option><option value="DEGREE">Degree College</option>');
-      lvlSel.innerHTML = opts.join('');
-    }
-    document.getElementById('cc-section').value = 'A';
-    refreshCollegeCohortModalFields();
-    showModal('collegeCohortModal');
-  }
-
-  function openCollegeStudentRecordModal(studentId) {
-    const row = (state.collegeOverview?.students || []).find((x) => Number(x.student_id) === Number(studentId));
-    if (!row) return;
-    const rec = row.record || {};
-    document.getElementById('csr-student-id').value = String(row.student_id);
-    document.getElementById('csr-modal-title').innerHTML = `<i class="bi bi-mortarboard text-primary me-2"></i>${esc(row.full_name)} (#${esc(row.roll_no)})`;
-    document.getElementById('csr-modal-subtitle').textContent = `${row.grade} • Attendance: ${row.attendance_pct}% (${row.attendance_eligibility})`;
-    document.getElementById('csr-level').value = rec.program_level === 'DEGREE' ? 'DEGREE' : 'PU';
-    document.getElementById('csr-lang2').value = rec.second_language || '';
-    document.getElementById('csr-hall-ticket').value = rec.hall_ticket_status || 'AUTO';
-    document.getElementById('csr-elective').value = rec.open_elective || '';
-    document.getElementById('csr-skill').value = rec.skill_course || '';
-    document.getElementById('csr-mentor').value = rec.mentor_name || '';
-    document.getElementById('csr-prep').value = rec.exam_prep_track || '';
-    document.getElementById('csr-project').value = rec.project_title || '';
-    document.getElementById('csr-internship').value = rec.internship_org || '';
-    document.getElementById('csr-placement').value = rec.placement_status || 'NOT_APPLICABLE';
-    document.getElementById('csr-remarks').value = rec.remarks || '';
-    showModal('collegeStudentRecordModal');
-  }
-
-  function openHallTicketModal(studentId) {
-    const ov = state.collegeOverview || {};
-    const row = (ov.students || []).find((x) => Number(x.student_id) === Number(studentId));
-    if (!row) return;
-    const sc = state.school || {};
-    const rec = row.record || {};
-    const subs = ov.subjects || [];
-    const examName = ov.active_test?.name || 'Semester / Annual Board Examination';
-    const isCleared = ['READY', 'ISSUED', 'CONDONED'].includes(row.effective_hall_ticket);
-
-    document.getElementById('cht-title').innerHTML = `<i class="bi bi-card-heading text-primary me-2"></i>Hall Ticket — ${esc(row.full_name)}`;
-    document.getElementById('cht-body').innerHTML = `
-      <div class="border rounded-4 p-4 bg-white">
-        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 border-bottom pb-3 mb-3">
-          <div>
-            <div class="small text-uppercase fw-bold text-primary">Examination Admit Card / Hall Ticket</div>
-            <h5 class="fw-bold mb-0">${esc(sc.name || 'College')}</h5>
-            <div class="small text-muted">${esc(sc.branch || '')} • UDISE / Code: <span class="font-monospace">${esc(sc.udise || '—')}</span></div>
-          </div>
-          <div class="text-end">
-            <span class="badge ${isCleared ? 'text-bg-success' : 'text-bg-danger'} px-3 py-2">${esc(String(row.effective_hall_ticket || '').replace('_', ' '))}</span>
-            <div class="small text-muted mt-1">Attendance: <strong>${row.attendance_pct}%</strong></div>
-          </div>
-        </div>
-        <div class="row g-2 small mb-3">
-          <div class="col-md-6"><strong>Candidate Name:</strong> ${esc(row.full_name)}</div>
-          <div class="col-md-6"><strong>Register / Roll No:</strong> <span class="font-monospace fw-bold">${esc(row.roll_no)}</span></div>
-          <div class="col-md-6"><strong>Batch / Semester:</strong> ${esc(row.grade)}</div>
-          <div class="col-md-6"><strong>Examination:</strong> ${esc(examName)}</div>
-          <div class="col-md-6"><strong>Stream / Combination:</strong> ${esc(rec.combination || ov.active_cohort?.combination || '—')}</div>
-          <div class="col-md-6"><strong>Elective / 2nd Lang:</strong> ${esc(rec.open_elective || rec.second_language || '—')}</div>
-        </div>
-        <table class="table table-sm table-bordered small mb-3">
-          <thead class="table-light"><tr><th>Code</th><th>Subject / Paper</th><th>Type</th><th class="text-center">Max Marks</th></tr></thead>
-          <tbody>
-            ${subs.map((s) => `<tr><td class="font-monospace">${esc(s.subject_code || '—')}</td><td class="fw-semibold">${esc(s.name)}</td><td>${esc(s.subject_type || 'CORE')}</td><td class="text-center">${s.default_total_marks}</td></tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted">No subjects listed</td></tr>'}
-          </tbody>
-        </table>
-        <div class="d-flex justify-content-between pt-3 border-top small">
-          <div><div class="border-top border-dark pt-1 px-3 fw-bold">Candidate Signature</div></div>
-          <div class="text-end"><div class="border-top border-dark pt-1 px-3 fw-bold">Principal / Controller of Exams</div></div>
-        </div>
-      </div>`;
-    showModal('collegeHallTicketModal');
-  }
-
-
   // ---------- Feature: Monday-Morning Principal Digest (1-Page Printable Weekly Summary) ----------
   async function fetchPrincipalDigest() {
     if (!canManageFees()) return;
@@ -8009,13 +7686,19 @@
       showToast('Completed leave notifications cleared from main page', 'info');
     });
 
+    document.getElementById('btn-open-apply-leave')?.addEventListener('click', openApplyLeaveModal);
+    document.getElementById('btn-open-leave-workflow')?.addEventListener('click', openLeaveWorkflowModal);
+
     document.querySelectorAll('.btn-leave-act').forEach((b) => {
       b.addEventListener('click', async () => {
         try {
-          const resLv = await api(`/leaves/${b.dataset.id}/action`, { method: 'PATCH', body: JSON.stringify({ action: b.dataset.act, remarks: '' }) });
-          const msg = resLv.status === 'RECOMMENDED'
-            ? 'Leave approved & forwarded to next approver!'
-            : (resLv.status === 'APPROVED' ? 'Leave approved!' : (resLv.status === 'CANCELLED' ? 'Leave cancelled' : 'Leave rejected'));
+          const act = b.dataset.act;
+          const resLv = await api(`/leaves/${b.dataset.id}/action`, { method: 'PATCH', body: JSON.stringify({ action: act, remarks: '' }) });
+          const msg = act === 'VERIFY_PARENT'
+            ? 'Parent/guardian confirmation verified! You can now approve the leave.'
+            : (resLv.status === 'RECOMMENDED'
+              ? 'Leave approved & escalated to next approver!'
+              : (resLv.status === 'APPROVED' ? 'Leave approved!' : (resLv.status === 'CANCELLED' ? 'Leave cancelled' : 'Leave rejected')));
           showToast(msg, resLv.status === 'REJECTED' || resLv.status === 'CANCELLED' ? 'warning' : 'success');
           await loadAllData();
         } catch (err) { showToast(err.message, 'danger'); }
@@ -9401,6 +9084,10 @@
       }
     });
 
+    ['leave-type', 'leave-start', 'leave-end'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('change', updateApplyLeaveModalPreview);
+    });
+
     document.getElementById('form-apply-leave')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -9413,6 +9100,9 @@
             start_date: document.getElementById('leave-start').value,
             end_date: document.getElementById('leave-end').value,
             reason: document.getElementById('leave-reason').value.trim(),
+            parent_confirmed: Boolean(document.getElementById('leave-parent-confirmed')?.checked),
+            parent_contact_name: document.getElementById('leave-parent-name')?.value?.trim() || '',
+            parent_contact_phone: document.getElementById('leave-parent-phone')?.value?.trim() || '',
           }),
         });
         e.target.reset();
@@ -9422,6 +9112,58 @@
         showToast('Leave request submitted!');
         await loadAllData();
       } catch (err) { showToast(err.message, 'danger'); }
+    });
+
+    document.getElementById('form-leave-workflow-config')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const sid = state.school?.id;
+      if (!sid) return;
+      const extended_days_threshold = Math.max(1, Math.min(30, Number(document.getElementById('lwf-extended-days')?.value || 3)));
+      const special_leave_types = Array.from(document.querySelectorAll('.lwf-spec-chk:checked')).map((c) => c.value);
+      const puReqEl = document.getElementById('lwf-pu-parent-req');
+      const pu_require_parent_confirmation = puReqEl ? Boolean(puReqEl.checked) : true;
+
+      const approver_assignments = {
+        hod_approvers: [],
+        mentor_approvers: [],
+        dean_approvers: [],
+        reporting_mgr_hr_approvers: [],
+        authorized_mgmt_approvers: [],
+        trust_body_approvers: [],
+        sub_coordinator_approvers: [],
+      };
+      document.querySelectorAll('.lwf-approver-chk:checked').forEach((chk) => {
+        const b = chk.dataset.bucket;
+        if (b && Array.isArray(approver_assignments[b])) {
+          approver_assignments[b].push(chk.value);
+        }
+      });
+
+      const btn = document.getElementById('btn-save-leave-workflow');
+      const prevHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving…';
+      try {
+        const res = await api(`/schools/${sid}/leave-workflow`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            extended_days_threshold,
+            special_leave_types,
+            pu_require_parent_confirmation,
+            approver_assignments,
+          }),
+        });
+        state.leaveWorkflow = res.workflow || state.leaveWorkflow;
+        if (state.school) state.school.leave_workflow_config = state.leaveWorkflow;
+        hideModal('leaveWorkflowConfigModal');
+        showToast('Leave approval workflow & approver assignments saved!');
+        await loadAllData();
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
     });
   }
 

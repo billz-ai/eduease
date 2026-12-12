@@ -446,7 +446,11 @@
   "Printable 1-page Monday-morning weekly summary": "प्रिंट करने योग्य 1-पृष्ठ साप्ताहिक सारांश",
   "Monday-Morning Principal Digest": "सोमवार-सुबह प्राचार्य सारांश",
   "Excel Marks Grid": "एक्सेल अंक ग्रिड",
-  "Publish / Schedule Notice": "सूचना प्रकाशित / शेड्यूल करें"
+  "Publish / Schedule Notice": "सूचना प्रकाशित / शेड्यूल करें",
+  "Configure Workflow & Approvers": "कार्यप्रवाह और अनुमोदक कॉन्फ़िगर करें",
+  "PU College Leave Hierarchy": "पीयू कॉलेज अवकाश पदानुक्रम",
+  "Degree College Leave Hierarchy": "डिग्री कॉलेज अवकाश पदानुक्रम",
+  "Self-Approval Blocked": "स्व-अनुमोदन अवरुद्ध"
 },
     kn: {
   "Central Infrastructure & Multi-School Provisioning": "ಕೇಂದ್ರೀಯ ಮೂಲಸೌಕರ್ಯ ಮತ್ತು ಬಹು-ಶಾಲಾ ನಿರ್ವಹಣೆ",
@@ -885,7 +889,11 @@
   "Printable 1-page Monday-morning weekly summary": "ಮುದ್ರಿಸಬಹುದಾದ 1-ಪುಟದ ವಾರದ ಸಾರಾಂಶ",
   "Monday-Morning Principal Digest": "ಸೋಮವಾರ-ಬೆಳಗಿನ ಪ್ರಾಂಶುಪಾಲರ ಸಾರಾಂಶ",
   "Excel Marks Grid": "ಎಕ್ಸೆಲ್ ಅಂಕಗಳ ಗ್ರಿಡ್",
-  "Publish / Schedule Notice": "ಸೂಚನೆ ಪ್ರಕಟಿಸಿ / ನಿಗದಿಪಡಿಸಿ"
+  "Publish / Schedule Notice": "ಸೂಚನೆ ಪ್ರಕಟಿಸಿ / ನಿಗದಿಪಡಿಸಿ",
+  "Configure Workflow & Approvers": "ಕಾರ್ಯಪ್ರವಾಹ ಮತ್ತು ಅನುಮೋದಕರನ್ನು ಕಾನ್ಫಿಗರ್ ಮಾಡಿ",
+  "PU College Leave Hierarchy": "ಪಿಯು ಕಾಲೇಜು ರಜೆ ಶ್ರೇಣಿ",
+  "Degree College Leave Hierarchy": "ಪದವಿ ಕಾಲೇಜು ರಜೆ ಶ್ರೇಣಿ",
+  "Self-Approval Blocked": "ಸ್ವಯಂ ಅನುಮೋದನೆ ನಿರ್ಬಂಧಿಸಲಾಗಿದೆ"
 },
   };
 
