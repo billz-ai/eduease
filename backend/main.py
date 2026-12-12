@@ -51,6 +51,7 @@ _load_local_dotenv()
 COMPANY_NAME = (os.environ.get("COMPANY_NAME") or "Rabsen").strip()
 PRODUCT_NAME = (os.environ.get("PRODUCT_NAME") or "ShikshaLite").strip()
 NEON_PROJECT_NAME = (os.environ.get("NEON_PROJECT_NAME") or "shikshalite").strip()
+PRODUCT_SUPPORT_EMAIL = (os.environ.get("PRODUCT_SUPPORT_EMAIL") or "support@shikshalite.in").strip()
 
 app = FastAPI(title=f"{PRODUCT_NAME} by {COMPANY_NAME} API")
 
@@ -199,6 +200,8 @@ class RealtimeSyncBroker:
             return "hpc"
         if "/dpdp" in p:
             return "dpdp"
+        if "/support" in p:
+            return "support"
         if "/college" in p:
             return "college"
         if "/classes" in p:
@@ -3549,6 +3552,67 @@ def _run_init_db_once(cur):
             if _first_cls:
                 ensure_and_sync_whatsapp_group(cur, school["id"], _first_cls["label"])
 
+        # 14c. Product Support, Feedback, Suggestions & Bug Reports (with Comments & All-File-Type Attachments)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS support_tickets (
+                id SERIAL PRIMARY KEY,
+                ticket_code VARCHAR(32) UNIQUE NOT NULL,
+                school_id INTEGER REFERENCES schools(id) ON DELETE CASCADE,
+                education_level VARCHAR(30) NOT NULL DEFAULT 'K10_SCHOOL',
+                reporter_role VARCHAR(20) NOT NULL,
+                reporter_id INTEGER,
+                reporter_name VARCHAR(160) NOT NULL DEFAULT '',
+                reporter_email VARCHAR(160) NOT NULL DEFAULT '',
+                grade VARCHAR(60) NOT NULL DEFAULT '',
+                ticket_type VARCHAR(30) NOT NULL DEFAULT 'FEEDBACK',
+                priority VARCHAR(20) NOT NULL DEFAULT 'NORMAL',
+                module_ref VARCHAR(80) NOT NULL DEFAULT '',
+                subject VARCHAR(200) NOT NULL,
+                description TEXT NOT NULL,
+                status VARCHAR(25) NOT NULL DEFAULT 'OPEN',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS support_tickets_school_created_idx "
+            "ON support_tickets (school_id, created_at DESC);"
+        )
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS support_comments (
+                id SERIAL PRIMARY KEY,
+                ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+                author_role VARCHAR(20) NOT NULL,
+                author_id INTEGER,
+                author_name VARCHAR(160) NOT NULL DEFAULT '',
+                is_product_team BOOLEAN NOT NULL DEFAULT FALSE,
+                body TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS support_comments_ticket_idx "
+            "ON support_comments (ticket_id, created_at ASC);"
+        )
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS support_attachments (
+                id SERIAL PRIMARY KEY,
+                ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+                comment_id INTEGER REFERENCES support_comments(id) ON DELETE CASCADE,
+                file_name VARCHAR(255) NOT NULL,
+                content_type VARCHAR(160) NOT NULL DEFAULT 'application/octet-stream',
+                file_size INTEGER NOT NULL DEFAULT 0,
+                file_data_b64 TEXT NOT NULL,
+                uploaded_by_name VARCHAR(160) NOT NULL DEFAULT '',
+                uploaded_by_role VARCHAR(20) NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS support_attachments_ticket_idx "
+            "ON support_attachments (ticket_id, id ASC);"
+        )
+
         # 15. Real-Time Sync Event Log (for SSE catch-up across devices & deployments)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS realtime_events (
@@ -4204,6 +4268,34 @@ class LeaveActionPayload(BaseModel):
     parent_confirmed: Optional[bool] = None
     parent_contact_name: Optional[str] = None
     parent_contact_phone: Optional[str] = None
+
+
+class SupportAttachmentInput(BaseModel):
+    file_name: str
+    content_type: Optional[str] = "application/octet-stream"
+    file_base64: str
+
+
+class SupportTicketCreate(BaseModel):
+    school_id: Optional[int] = None
+    ticket_type: str = "FEEDBACK"  # FEEDBACK | SUGGESTION | BUG_REPORT
+    priority: Optional[str] = "NORMAL"  # LOW | NORMAL | HIGH | URGENT
+    module_ref: Optional[str] = ""
+    subject: str
+    description: str
+    reporter_email: Optional[str] = ""
+    grade: Optional[str] = ""
+    attachments: List[SupportAttachmentInput] = []
+
+
+class SupportCommentCreate(BaseModel):
+    body: Optional[str] = ""
+    attachments: List[SupportAttachmentInput] = []
+
+
+class SupportTicketStatusUpdate(BaseModel):
+    status: Optional[str] = None      # OPEN | IN_REVIEW | RESOLVED | CLOSED
+    priority: Optional[str] = None    # LOW | NORMAL | HIGH | URGENT
 
 
 class LeaveWorkflowConfigUpdate(BaseModel):
@@ -5216,6 +5308,8 @@ def get_system_meta():
         "full_title": f"{PRODUCT_NAME} by {COMPANY_NAME}",
         "neon_project": NEON_PROJECT_NAME,
         "database_provider": get_db_provider_label(),
+        "support_email": PRODUCT_SUPPORT_EMAIL,
+        "support_contact_channel": "EMAIL_ONLY",
     }
 
 
@@ -16242,6 +16336,624 @@ def get_principal_weekly_digest(
                 "items": unsubmitted_items[:25],
             },
         }
+    finally:
+        cur.close()
+        conn.close()
+
+
+
+
+# ---------- Product Support: Feedback, Suggestions & Bug Reports (Email-Only Contact, Comments & All File Types) ----------
+
+ALLOWED_SUPPORT_TYPES = ("FEEDBACK", "SUGGESTION", "BUG_REPORT")
+ALLOWED_SUPPORT_PRIORITIES = ("LOW", "NORMAL", "HIGH", "URGENT")
+ALLOWED_SUPPORT_STATUSES = ("OPEN", "IN_REVIEW", "RESOLVED", "CLOSED")
+MAX_SUPPORT_ATTACHMENTS_PER_ACTION = 5
+MAX_SUPPORT_FILE_BYTES = 10 * 1024 * 1024  # 10 MB per file (all file types supported)
+
+
+def _sanitize_support_filename(raw_name: str) -> str:
+    base = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+    base = re.sub(r"[\x00-\x1f\x7f\"<>|?*]+", "_", base)
+    return (base or "attachment.bin")[:240]
+
+
+def _validate_support_attachments(items: Optional[List[SupportAttachmentInput]]) -> list[dict]:
+    """Validate and normalize arbitrary file attachments (supports ALL file types & MIME types)."""
+    if not items:
+        return []
+    if len(items) > MAX_SUPPORT_ATTACHMENTS_PER_ACTION:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can attach up to {MAX_SUPPORT_ATTACHMENTS_PER_ACTION} files at a time.",
+        )
+    out = []
+    for item in items:
+        fname = _sanitize_support_filename(item.file_name)
+        b64 = str(item.file_base64 or "").strip()
+        if "," in b64 and b64.lower().startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        if not b64:
+            continue
+        try:
+            raw_bytes = base64.b64decode(b64, validate=False)
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Attachment '{fname}' contains invalid file encoding.")
+        if len(raw_bytes) == 0:
+            raise HTTPException(status_code=400, detail=f"Attachment '{fname}' is empty (0 bytes).")
+        if len(raw_bytes) > MAX_SUPPORT_FILE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Attachment '{fname}' exceeds the 10 MB limit ({round(len(raw_bytes) / (1024 * 1024), 1)} MB).",
+            )
+        ctype = clean_text(item.content_type or "application/octet-stream", 160) or "application/octet-stream"
+        out.append({
+            "file_name": fname,
+            "content_type": ctype,
+            "file_size": len(raw_bytes),
+            "file_data_b64": base64.b64encode(raw_bytes).decode("ascii"),
+        })
+    return out
+
+
+def _resolve_support_reporter(cur, session: dict, school_id: Optional[int], fallback_email: str = "", fallback_grade: str = ""):
+    role = session["role"]
+    sub_id = session.get("subject_id")
+    name = session.get("display_name") or role.title()
+    email = clean_text(fallback_email, 160).lower()
+    grade = clean_text(fallback_grade, 60)
+
+    if role == "student" and sub_id:
+        cur.execute("SELECT full_name, email, grade, school_id FROM students WHERE id = %s;", (sub_id,))
+        r = cur.fetchone()
+        if r:
+            name = r["full_name"] or name
+            email = email or (r.get("email") or "")
+            grade = r.get("grade") or grade
+            school_id = r["school_id"]
+    elif role == "teacher" and sub_id:
+        cur.execute("SELECT full_name, email, primary_class_section, school_id FROM teachers WHERE id = %s;", (sub_id,))
+        r = cur.fetchone()
+        if r:
+            name = r["full_name"] or name
+            email = email or (r.get("email") or "")
+            grade = grade or (r.get("primary_class_section") or "")
+            school_id = r["school_id"]
+    elif role == "management":
+        vm_id, vm_name, vm_desig, _ = _resolve_management_actor(cur, session, school_id)
+        sub_id = vm_id or sub_id
+        name = f"{vm_name} ({vm_desig})" if vm_desig and vm_desig not in vm_name else vm_name
+        if vm_id:
+            cur.execute("SELECT email FROM management_members WHERE id = %s;", (vm_id,))
+            mr = cur.fetchone()
+            if mr and mr.get("email"):
+                email = email or mr["email"]
+    elif role == "admin":
+        email = email or (session.get("meta") or {}).get("email") or PRODUCT_SUPPORT_EMAIL
+
+    if not email:
+        email = (session.get("meta") or {}).get("email") or (session.get("meta") or {}).get("username") or ""
+    return school_id, role, sub_id, name[:160], email[:160], grade[:60]
+
+
+def _can_access_support_ticket(session: dict, ticket: dict) -> bool:
+    role = session["role"]
+    if role == "admin":
+        return True
+    sess_sid = session.get("school_id")
+    if sess_sid is not None and ticket.get("school_id") is not None and int(sess_sid) != int(ticket["school_id"]):
+        return False
+    if role == "management":
+        return True
+    # Teachers / Lecturers and Students can access ONLY their own submitted tickets
+    if role == ticket.get("reporter_role"):
+        sub_id = session.get("subject_id")
+        rep_id = ticket.get("reporter_id")
+        if sub_id is not None and rep_id is not None:
+            return int(sub_id) == int(rep_id)
+        dn = (session.get("display_name") or "").strip().lower()
+        rn = (ticket.get("reporter_name") or "").strip().lower()
+        return bool(dn and rn and dn == rn)
+    return False
+
+
+def _hydrate_support_tickets(cur, raw_tickets: list[dict]) -> list[dict]:
+    if not raw_tickets:
+        return []
+    t_ids = [int(t["id"]) for t in raw_tickets]
+
+    cur.execute(
+        """
+        SELECT id, ticket_id, author_role, author_id, author_name, is_product_team, body,
+               TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt
+        FROM support_comments
+        WHERE ticket_id = ANY(%s)
+        ORDER BY created_at ASC, id ASC;
+        """,
+        (t_ids,),
+    )
+    comments_by_ticket: dict[int, list] = {}
+    for c in cur.fetchall():
+        cd = dict(c)
+        cd["is_product_team"] = bool(cd.get("is_product_team"))
+        cd["attachments"] = []
+        comments_by_ticket.setdefault(int(cd["ticket_id"]), []).append(cd)
+
+    cur.execute(
+        """
+        SELECT id, ticket_id, comment_id, file_name, content_type, file_size,
+               uploaded_by_name, uploaded_by_role,
+               TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt
+        FROM support_attachments
+        WHERE ticket_id = ANY(%s)
+        ORDER BY id ASC;
+        """,
+        (t_ids,),
+    )
+    att_by_ticket: dict[int, list] = {}
+    att_by_comment: dict[int, list] = {}
+    for a in cur.fetchall():
+        ad = dict(a)
+        ad["download_url"] = f"/api/v1/support/attachments/{ad['id']}/download"
+        if ad.get("comment_id"):
+            att_by_comment.setdefault(int(ad["comment_id"]), []).append(ad)
+        else:
+            att_by_ticket.setdefault(int(ad["ticket_id"]), []).append(ad)
+
+    out = []
+    for r in raw_tickets:
+        d = dict(r)
+        tid = int(d["id"])
+        t_comments = comments_by_ticket.get(tid, [])
+        for cm in t_comments:
+            cm["attachments"] = att_by_comment.get(int(cm["id"]), [])
+        d["comments"] = t_comments
+        d["attachments"] = att_by_ticket.get(tid, [])
+        d["comment_count"] = len(t_comments)
+        d["attachment_count"] = len(d["attachments"]) + sum(len(cm["attachments"]) for cm in t_comments)
+        d["support_email"] = PRODUCT_SUPPORT_EMAIL
+        out.append(d)
+    return out
+
+
+def _try_send_support_email_notification(ticket: dict):
+    """Optional best-effort SMTP email notification to PRODUCT_SUPPORT_EMAIL if SMTP_HOST is configured."""
+    smtp_host = (os.environ.get("SMTP_HOST") or "").strip()
+    if not smtp_host:
+        return
+    try:
+        import smtplib
+        from email.message import EmailMessage
+
+        smtp_port = int(os.environ.get("SMTP_PORT") or "587")
+        smtp_user = (os.environ.get("SMTP_USER") or "").strip()
+        smtp_pass = (os.environ.get("SMTP_PASS") or "").strip()
+        smtp_from = (os.environ.get("SMTP_FROM") or smtp_user or PRODUCT_SUPPORT_EMAIL).strip()
+
+        msg = EmailMessage()
+        msg["Subject"] = f"[{ticket['ticket_code']}] [{ticket['ticket_type']}] {ticket['subject']}"
+        msg["From"] = smtp_from
+        msg["To"] = PRODUCT_SUPPORT_EMAIL
+        if ticket.get("reporter_email") and "@" in ticket["reporter_email"]:
+            msg["Reply-To"] = ticket["reporter_email"]
+        msg.set_content(
+            f"New {ticket['ticket_type']} submitted in {PRODUCT_NAME} by {COMPANY_NAME}\n"
+            f"Ticket ID: {ticket['ticket_code']}\n"
+            f"Institution: {ticket.get('school_name') or 'Campus'} ({ticket.get('education_level') or ''})\n"
+            f"Reporter: {ticket.get('reporter_name')} ({ticket.get('reporter_role')}) — {ticket.get('reporter_email') or 'No email'}\n"
+            f"Priority: {ticket.get('priority')} | Module: {ticket.get('module_ref') or 'General'}\n"
+            f"Attachments: {ticket.get('attachment_count', 0)} file(s)\n\n"
+            f"{ticket.get('description')}\n"
+        )
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=4) as srv:
+            srv.starttls()
+            if smtp_user and smtp_pass:
+                srv.login(smtp_user, smtp_pass)
+            srv.send_message(msg)
+    except Exception:
+        pass
+
+
+@app.get("/api/v1/support/tickets")
+def list_support_tickets(
+    school_id: Optional[int] = None,
+    ticket_type: Optional[str] = None,
+    status: Optional[str] = None,
+    reporter_role: Optional[str] = None,
+    view: str = "management",
+    session: dict = Depends(get_current_session),
+):
+    """
+    List Feedback, Suggestions & Bug Reports:
+      - Students & Teachers/Lecturers: their own submitted tickets (with full comments & attachments)
+      - Management: all tickets for their School / PU College / Degree College
+      - Main Admin (Product Team): all tickets across all institutions
+    """
+    scoped_sid = enforce_school_scope(session, school_id)
+    eff_view = resolve_effective_view(view, session)
+
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        sid = scoped_sid if scoped_sid is not None else (None if session["role"] == "admin" else default_school_id(cur))
+        clauses = ["1=1"]
+        params = []
+
+        if session["role"] != "admin":
+            clauses.append("st.school_id = %s")
+            params.append(sid)
+        elif school_id is not None:
+            clauses.append("st.school_id = %s")
+            params.append(school_id)
+
+        if session["role"] in ("student", "teacher"):
+            clauses.append("st.reporter_role = %s")
+            params.append(session["role"])
+            sub_id = session.get("subject_id")
+            if sub_id is not None:
+                clauses.append("st.reporter_id = %s")
+                params.append(int(sub_id))
+            else:
+                clauses.append("LOWER(st.reporter_name) = LOWER(%s)")
+                params.append(session.get("display_name") or "")
+        elif session["role"] == "management" and eff_view in ("teacher", "student"):
+            clauses.append("st.reporter_role = %s")
+            params.append(eff_view)
+
+        if ticket_type and ticket_type.strip().upper() in ALLOWED_SUPPORT_TYPES:
+            clauses.append("st.ticket_type = %s")
+            params.append(ticket_type.strip().upper())
+
+        if status and status.strip().upper() in ALLOWED_SUPPORT_STATUSES:
+            clauses.append("st.status = %s")
+            params.append(status.strip().upper())
+
+        if reporter_role and reporter_role.strip().lower() in ("management", "teacher", "student", "admin"):
+            clauses.append("st.reporter_role = %s")
+            params.append(reporter_role.strip().lower())
+
+        cur.execute(
+            f"""
+            SELECT st.*,
+                   COALESCE(sc.short_name, sc.name, 'Institution') AS school_name,
+                   TO_CHAR(st.created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt,
+                   TO_CHAR(st.updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at_fmt
+            FROM support_tickets st
+            LEFT JOIN schools sc ON sc.id = st.school_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE st.status WHEN 'OPEN' THEN 1 WHEN 'IN_REVIEW' THEN 2 WHEN 'RESOLVED' THEN 3 ELSE 4 END,
+                st.updated_at DESC, st.id DESC
+            LIMIT 250;
+            """,
+            tuple(params),
+        )
+        tickets = _hydrate_support_tickets(cur, [dict(r) for r in cur.fetchall()])
+
+        summary = {
+            "total": len(tickets),
+            "open": sum(1 for t in tickets if t["status"] == "OPEN"),
+            "in_review": sum(1 for t in tickets if t["status"] == "IN_REVIEW"),
+            "resolved": sum(1 for t in tickets if t["status"] in ("RESOLVED", "CLOSED")),
+            "feedback": sum(1 for t in tickets if t["ticket_type"] == "FEEDBACK"),
+            "suggestions": sum(1 for t in tickets if t["ticket_type"] == "SUGGESTION"),
+            "bugs": sum(1 for t in tickets if t["ticket_type"] == "BUG_REPORT"),
+        }
+
+        return {
+            "support_email": PRODUCT_SUPPORT_EMAIL,
+            "contact_channel": "EMAIL_ONLY",
+            "max_file_mb": MAX_SUPPORT_FILE_BYTES // (1024 * 1024),
+            "max_files_per_upload": MAX_SUPPORT_ATTACHMENTS_PER_ACTION,
+            "summary": summary,
+            "tickets": tickets,
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/api/v1/support/tickets")
+def create_support_ticket(
+    payload: SupportTicketCreate,
+    session: dict = Depends(get_current_session),
+    x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
+):
+    """Create a Feedback, Suggestion, or Bug Report with optional multi-file attachments (ALL file types supported)."""
+    subject = clean_text(payload.subject, 200)
+    description = str(payload.description or "").strip()[:5000]
+    if len(subject) < 3:
+        raise HTTPException(status_code=400, detail="Please enter a brief subject (at least 3 characters).")
+    if len(description) < 5:
+        raise HTTPException(status_code=400, detail="Please describe your feedback, suggestion, or bug (at least 5 characters).")
+
+    t_type = (payload.ticket_type or "FEEDBACK").strip().upper()
+    if t_type not in ALLOWED_SUPPORT_TYPES:
+        t_type = "FEEDBACK"
+    prio = (payload.priority or "NORMAL").strip().upper()
+    if prio not in ALLOWED_SUPPORT_PRIORITIES:
+        prio = "NORMAL"
+    mod_ref = clean_text(payload.module_ref, 80)
+    valid_atts = _validate_support_attachments(payload.attachments)
+
+    scoped_sid = enforce_school_scope(session, payload.school_id)
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        sid = scoped_sid if scoped_sid is not None else default_school_id(cur)
+        sid, rep_role, rep_id, rep_name, rep_email, rep_grade = _resolve_support_reporter(
+            cur, session, sid, fallback_email=payload.reporter_email or "", fallback_grade=payload.grade or "",
+        )
+        ed_level, _ = _get_school_leave_context(cur, sid) if sid is not None else ("K10_SCHOOL", {})
+
+        # Generate collision-free ticket code e.g. SL-2026-4821
+        now_y = datetime.now().year
+        ticket_code = f"SL-{now_y}-{secrets.randbelow(9000) + 1000}"
+        for _ in range(8):
+            cur.execute("SELECT 1 FROM support_tickets WHERE ticket_code = %s LIMIT 1;", (ticket_code,))
+            if not cur.fetchone():
+                break
+            ticket_code = f"SL-{now_y}-{secrets.randbelow(90000) + 10000}"
+
+        cur.execute(
+            """
+            INSERT INTO support_tickets (
+                ticket_code, school_id, education_level, reporter_role, reporter_id,
+                reporter_name, reporter_email, grade, ticket_type, priority, module_ref,
+                subject, description, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'OPEN')
+            RETURNING *,
+                      TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt,
+                      TO_CHAR(updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at_fmt;
+            """,
+            (
+                ticket_code, sid, ed_level, rep_role, rep_id,
+                rep_name, rep_email, rep_grade, t_type, prio, mod_ref,
+                subject, description,
+            ),
+        )
+        created_raw = dict(cur.fetchone())
+        tid = int(created_raw["id"])
+
+        for att in valid_atts:
+            cur.execute(
+                """
+                INSERT INTO support_attachments (
+                    ticket_id, comment_id, file_name, content_type, file_size,
+                    file_data_b64, uploaded_by_name, uploaded_by_role
+                )
+                VALUES (%s, NULL, %s, %s, %s, %s, %s, %s);
+                """,
+                (
+                    tid, att["file_name"], att["content_type"], att["file_size"],
+                    att["file_data_b64"], rep_name, rep_role,
+                ),
+            )
+
+        school_name = "Institution"
+        if sid is not None:
+            cur.execute("SELECT short_name, name FROM schools WHERE id = %s;", (sid,))
+            sc = cur.fetchone()
+            if sc:
+                school_name = sc.get("short_name") or sc.get("name") or "Institution"
+        created_raw["school_name"] = school_name
+
+        hydrated = _hydrate_support_tickets(cur, [created_raw])[0]
+        record_activity_log(
+            cur, sid, session, "ADD", "Support & Feedback",
+            f"Submitted {t_type} [{ticket_code}]: {subject}" + (f" ({len(valid_atts)} attachment(s))" if valid_atts else ""),
+            grade=rep_grade, target_name=ticket_code, actor_view=x_actor_view,
+        )
+        conn.commit()
+        _try_send_support_email_notification(hydrated)
+        return hydrated
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/api/v1/support/tickets/{ticket_id}/comments")
+def add_support_comment(
+    ticket_id: int,
+    payload: SupportCommentCreate,
+    session: dict = Depends(get_current_session),
+    x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
+):
+    """Add a comment and/or file attachments (any file type) to a support ticket."""
+    body = str(payload.body or "").strip()[:4000]
+    valid_atts = _validate_support_attachments(payload.attachments)
+    if not body and not valid_atts:
+        raise HTTPException(status_code=400, detail="Enter a comment or attach at least one file.")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT * FROM support_tickets WHERE id = %s;", (ticket_id,))
+        ticket = cur.fetchone()
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Support ticket not found.")
+        if not _can_access_support_ticket(session, dict(ticket)):
+            raise HTTPException(status_code=403, detail="Forbidden: you do not have access to this support ticket.")
+
+        _, author_role, author_id, author_name, _, _ = _resolve_support_reporter(cur, session, ticket["school_id"])
+        is_prod = (author_role == "admin")
+        if is_prod and not author_name.lower().endswith("(product team)"):
+            author_name = f"{author_name} (Product Team)"[:160]
+
+        cur.execute(
+            """
+            INSERT INTO support_comments (ticket_id, author_role, author_id, author_name, is_product_team, body)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING id, ticket_id, author_role, author_id, author_name, is_product_team, body,
+                      TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt;
+            """,
+            (ticket_id, author_role, author_id, author_name, is_prod, body),
+        )
+        comment_row = dict(cur.fetchone())
+        cid = int(comment_row["id"])
+
+        for att in valid_atts:
+            cur.execute(
+                """
+                INSERT INTO support_attachments (
+                    ticket_id, comment_id, file_name, content_type, file_size,
+                    file_data_b64, uploaded_by_name, uploaded_by_role
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                """,
+                (
+                    ticket_id, cid, att["file_name"], att["content_type"], att["file_size"],
+                    att["file_data_b64"], author_name, author_role,
+                ),
+            )
+
+        cur.execute("UPDATE support_tickets SET updated_at = CURRENT_TIMESTAMP WHERE id = %s;", (ticket_id,))
+        record_activity_log(
+            cur, ticket["school_id"], session, "ADD", "Support & Feedback",
+            f"Commented on {ticket['ticket_code']}" + (f" with {len(valid_atts)} file(s)" if valid_atts else ""),
+            grade=ticket.get("grade") or "", target_name=ticket["ticket_code"], actor_view=x_actor_view,
+        )
+        conn.commit()
+
+        # Return refreshed full ticket
+        cur.execute(
+            """
+            SELECT st.*,
+                   COALESCE(sc.short_name, sc.name, 'Institution') AS school_name,
+                   TO_CHAR(st.created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt,
+                   TO_CHAR(st.updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at_fmt
+            FROM support_tickets st
+            LEFT JOIN schools sc ON sc.id = st.school_id
+            WHERE st.id = %s;
+            """,
+            (ticket_id,),
+        )
+        return _hydrate_support_tickets(cur, [dict(cur.fetchone())])[0]
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.patch("/api/v1/support/tickets/{ticket_id}")
+def update_support_ticket_status(
+    ticket_id: int,
+    payload: SupportTicketStatusUpdate,
+    session: dict = Depends(require_roles("admin")),
+):
+    """Product Team / Main Admin endpoint to update ticket status or priority."""
+    data = fields_set(payload)
+    sets, vals = [], []
+    if "status" in data and data["status"] is not None:
+        st = str(data["status"]).strip().upper()
+        if st not in ALLOWED_SUPPORT_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid status. Allowed: OPEN, IN_REVIEW, RESOLVED, CLOSED")
+        sets.append("status = %s")
+        vals.append(st)
+    if "priority" in data and data["priority"] is not None:
+        pr = str(data["priority"]).strip().upper()
+        if pr not in ALLOWED_SUPPORT_PRIORITIES:
+            raise HTTPException(status_code=400, detail="Invalid priority. Allowed: LOW, NORMAL, HIGH, URGENT")
+        sets.append("priority = %s")
+        vals.append(pr)
+    if not sets:
+        raise HTTPException(status_code=400, detail="Nothing to update.")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            f"UPDATE support_tickets SET {', '.join(sets)}, updated_at = CURRENT_TIMESTAMP WHERE id = %s RETURNING id;",
+            (*vals, ticket_id),
+        )
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Support ticket not found.")
+        conn.commit()
+        cur.execute(
+            """
+            SELECT st.*,
+                   COALESCE(sc.short_name, sc.name, 'Institution') AS school_name,
+                   TO_CHAR(st.created_at, 'YYYY-MM-DD HH24:MI') AS created_at_fmt,
+                   TO_CHAR(st.updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at_fmt
+            FROM support_tickets st
+            LEFT JOIN schools sc ON sc.id = st.school_id
+            WHERE st.id = %s;
+            """,
+            (ticket_id,),
+        )
+        return _hydrate_support_tickets(cur, [dict(cur.fetchone())])[0]
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.delete("/api/v1/support/tickets/{ticket_id}")
+def delete_support_ticket(
+    ticket_id: int,
+    session: dict = Depends(get_current_session),
+):
+    """Allow Admin or the ticket creator (while still OPEN) to delete a support ticket."""
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT * FROM support_tickets WHERE id = %s;", (ticket_id,))
+        ticket = cur.fetchone()
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Support ticket not found.")
+        if not _can_access_support_ticket(session, dict(ticket)):
+            raise HTTPException(status_code=403, detail="Forbidden: cannot delete this support ticket.")
+        if session["role"] != "admin" and str(ticket.get("status") or "").upper() != "OPEN":
+            raise HTTPException(status_code=400, detail="Only OPEN tickets can be deleted by the reporter.")
+        cur.execute("DELETE FROM support_tickets WHERE id = %s;", (ticket_id,))
+        conn.commit()
+        return {"deleted": True, "id": ticket_id}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/v1/support/attachments/{attachment_id}/download")
+def download_support_attachment(
+    attachment_id: int,
+    token: Optional[str] = None,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Securely download any attached file type with forced attachment disposition & nosniff header."""
+    auth_hdr = authorization or (f"Bearer {token.strip()}" if token else None)
+    session = _lookup_session_by_bearer(auth_hdr)
+    if not session:
+        raise HTTPException(status_code=401, detail="Authentication required to download attachment.")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT a.*, t.school_id, t.reporter_role, t.reporter_id, t.reporter_name
+            FROM support_attachments a
+            JOIN support_tickets t ON t.id = a.ticket_id
+            WHERE a.id = %s;
+            """,
+            (attachment_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Attachment not found.")
+        if not _can_access_support_ticket(session, dict(row)):
+            raise HTTPException(status_code=403, detail="Forbidden: you do not have permission to download this file.")
+
+        raw_bytes = base64.b64decode(row["file_data_b64"])
+        safe_fn = _sanitize_support_filename(row["file_name"])
+        encoded_fn = url_quote(safe_fn)
+        return StreamingResponse(
+            io.BytesIO(raw_bytes),
+            media_type=row.get("content_type") or "application/octet-stream",
+            headers={
+                "Content-Disposition": f"attachment; filename=\"{safe_fn}\"; filename*=UTF-8''{encoded_fn}",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
     finally:
         cur.close()
         conn.close()

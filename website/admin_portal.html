@@ -324,6 +324,13 @@
         scheduleFilterDay: 'ALL',
         scheduleForm: null,
         scheduleDirty: false,
+        adminSupportTickets: [],
+        adminSupportSummary: {},
+        adminSupportEmail: 'support@shikshalite.in',
+        admSupSchool: 'all',
+        admSupType: 'ALL',
+        admSupStatus: 'ALL',
+        selectedSupportTicketId: null,
       };
 
       async function loadAdminDetails() {
@@ -930,6 +937,7 @@
               { id: 'schedule', label: 'Weekly Schedule', shortLabel: 'Schedule', icon: 'bi-table' },
               { id: 'leaves', label: 'Leave Approvals', shortLabel: 'Leaves', icon: 'bi-calendar2-check' },
               { id: 'log_status', label: 'Log Status', shortLabel: 'Logs', icon: 'bi-activity' },
+              { id: 'support_inbox', label: 'Support & Feedback', shortLabel: 'Support', icon: 'bi-life-preserver' },
             ],
           },
           {
@@ -995,6 +1003,8 @@
               loadAdminLeaves().then(renderAll);
             } else if (state.activeTab === 'schedule') {
               loadAdminSchedule();
+            } else if (state.activeTab === 'support_inbox') {
+              loadAdminSupport().then(renderAll);
             } else {
               renderAll();
             }
@@ -1648,6 +1658,155 @@
             `}
           </div>
         `;
+      }
+
+
+      async function loadAdminSupport() {
+        try {
+          const p = new URLSearchParams({ view: 'management' });
+          if (state.admSupSchool && state.admSupSchool !== 'all') p.set('school_id', String(state.admSupSchool));
+          if (state.admSupType && state.admSupType !== 'ALL') p.set('ticket_type', state.admSupType);
+          if (state.admSupStatus && state.admSupStatus !== 'ALL') p.set('status', state.admSupStatus);
+          const data = await apiFetch('/support/tickets?' + p.toString());
+          state.adminSupportTickets = Array.isArray(data.tickets) ? data.tickets : [];
+          state.adminSupportSummary = data.summary || {};
+          state.adminSupportEmail = data.support_email || 'support@shikshalite.in';
+          if (!state.adminSupportTickets.some((t) => String(t.id) === String(state.selectedSupportTicketId))) {
+            state.selectedSupportTicketId = state.adminSupportTickets[0]?.id || null;
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not load support tickets', 'rose');
+        }
+      }
+
+      function renderAdminSupportTab() {
+        const list = state.adminSupportTickets || [];
+        const sum = state.adminSupportSummary || { total: list.length, open: 0, in_review: 0, resolved: 0, bugs: 0 };
+        const schools = state.schools || [];
+        const sel = list.find((t) => String(t.id) === String(state.selectedSupportTicketId)) || list[0] || null;
+        const tok = getAdminToken();
+        const fmtSize = (b) => b < 1024 ? `${b} B` : (b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`);
+        const dlUrl = (aid) => `/api/v1/support/attachments/${aid}/download${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
+        const stCls = (s) => ({
+          OPEN: 'bg-amber-100 text-amber-800 border-amber-200',
+          IN_REVIEW: 'bg-sky-100 text-sky-800 border-sky-200',
+          RESOLVED: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+          CLOSED: 'bg-slate-100 text-slate-600 border-slate-200',
+        }[s] || 'bg-slate-100 text-slate-700 border-slate-200');
+        const tpCls = (t) => ({
+          FEEDBACK: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+          SUGGESTION: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+          BUG_REPORT: 'bg-rose-50 text-rose-800 border-rose-200',
+        }[t] || 'bg-slate-100 text-slate-700 border-slate-200');
+
+        return `
+          <div class="space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">Product Support &amp; Feedback Inbox</h1>
+                <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Feedback, suggestions &amp; bug reports from Schools, PU Colleges &amp; Degree Colleges • Email-Only Support: <strong class="font-mono text-indigo-700">${escapeHtml(state.adminSupportEmail)}</strong></p>
+              </div>
+              <button id="adm-sup-refresh" type="button" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold cursor-pointer"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-xs font-bold text-slate-500">Total Tickets</div><div class="text-2xl font-extrabold text-slate-900 mt-1">${sum.total || 0}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-xs font-bold text-amber-600">Open / In Review</div><div class="text-2xl font-extrabold text-amber-700 mt-1">${(sum.open || 0) + (sum.in_review || 0)}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-xs font-bold text-rose-600">Bug Reports</div><div class="text-2xl font-extrabold text-rose-700 mt-1">${sum.bugs || 0}</div></div>
+              <div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-xs font-bold text-emerald-600">Resolved</div><div class="text-2xl font-extrabold text-emerald-700 mt-1">${sum.resolved || 0}</div></div>
+            </div>
+
+            <div class="flex flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200">
+              <select id="adm-sup-school" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold">
+                <option value="all">All Institutions</option>
+                ${schools.map((s) => `<option value="${s.id}" ${String(state.admSupSchool) === String(s.id) ? 'selected' : ''}>${escapeHtml(s.short_name)}</option>`).join('')}
+              </select>
+              <select id="adm-sup-type" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold">
+                <option value="ALL" ${state.admSupType === 'ALL' ? 'selected' : ''}>All Types</option>
+                <option value="FEEDBACK" ${state.admSupType === 'FEEDBACK' ? 'selected' : ''}>Feedback</option>
+                <option value="SUGGESTION" ${state.admSupType === 'SUGGESTION' ? 'selected' : ''}>Suggestions</option>
+                <option value="BUG_REPORT" ${state.admSupType === 'BUG_REPORT' ? 'selected' : ''}>Bug Reports</option>
+              </select>
+              <select id="adm-sup-status" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold">
+                <option value="ALL" ${state.admSupStatus === 'ALL' ? 'selected' : ''}>All Statuses</option>
+                <option value="OPEN" ${state.admSupStatus === 'OPEN' ? 'selected' : ''}>Open</option>
+                <option value="IN_REVIEW" ${state.admSupStatus === 'IN_REVIEW' ? 'selected' : ''}>In Review</option>
+                <option value="RESOLVED" ${state.admSupStatus === 'RESOLVED' ? 'selected' : ''}>Resolved</option>
+                <option value="CLOSED" ${state.admSupStatus === 'CLOSED' ? 'selected' : ''}>Closed</option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase">Tickets (${list.length})</div>
+                <div class="divide-y divide-slate-100 max-h-[620px] overflow-y-auto">
+                  ${list.length === 0 ? '<div class="p-6 text-center text-xs text-slate-500">No support tickets match the selected filters.</div>' : list.map((t) => `
+                    <button type="button" data-pick-sup="${t.id}" class="w-full text-left p-3.5 hover:bg-slate-50 cursor-pointer ${sel && sel.id === t.id ? 'bg-indigo-50/70 border-l-4 border-indigo-600' : ''}">
+                      <div class="flex items-center justify-between gap-2 mb-1">
+                        <span class="font-mono text-[11px] font-bold text-indigo-700">${escapeHtml(t.ticket_code)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${stCls(t.status)}">${escapeHtml(t.status)}</span>
+                      </div>
+                      <div class="font-bold text-xs text-slate-900 truncate">${escapeHtml(t.subject)}</div>
+                      <div class="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10.5px] text-slate-500">
+                        <span class="px-1.5 py-0.5 rounded border ${tpCls(t.ticket_type)} font-semibold">${escapeHtml(t.ticket_type.replace('_', ' '))}</span>
+                        <span>${escapeHtml(t.school_name || '')}</span>
+                        <span>• ${escapeHtml(t.reporter_role)}</span>
+                        <span>• <i class="bi bi-paperclip"></i>${t.attachment_count || 0}</span>
+                      </div>
+                    </button>`).join('')}
+                </div>
+              </div>
+
+              <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                ${!sel ? '<div class="text-center py-12 text-xs text-slate-500">Select a ticket on the left to inspect comments, download attachments, or reply.</div>' : `
+                  <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2 mb-1">
+                        <span class="font-mono text-xs font-extrabold text-indigo-700">${escapeHtml(sel.ticket_code)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${tpCls(sel.ticket_type)}">${escapeHtml(sel.ticket_type.replace('_', ' '))}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold border bg-slate-100 text-slate-700">${escapeHtml((sel.education_level || '').replace('_', ' '))}</span>
+                      </div>
+                      <div class="font-extrabold text-base text-slate-900">${escapeHtml(sel.subject)}</div>
+                      <div class="text-xs text-slate-500 mt-0.5">${escapeHtml(sel.school_name || '')} • ${escapeHtml(sel.reporter_name)} (${escapeHtml(sel.reporter_role)})${sel.reporter_email ? ` • ${escapeHtml(sel.reporter_email)}` : ''}</div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      ${sel.reporter_email ? `<a href="mailto:${encodeURIComponent(sel.reporter_email)}?subject=${encodeURIComponent(`[${sel.ticket_code}] Re: ${sel.subject}`)}" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold"><i class="bi bi-envelope me-1"></i>Email Reporter</a>` : ''}
+                      <select id="adm-sup-set-status" data-tid="${sel.id}" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold">
+                        ${['OPEN', 'IN_REVIEW', 'RESOLVED', 'CLOSED'].map((st) => `<option value="${st}" ${sel.status === st ? 'selected' : ''}>Status: ${st}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-line">${escapeHtml(sel.description)}</div>
+                  ${(sel.attachments || []).length ? `
+                    <div class="flex flex-wrap gap-2">
+                      ${sel.attachments.map((a) => `<a href="${dlUrl(a.id)}" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-xs font-semibold"><i class="bi bi-download me-1"></i>${escapeHtml(a.file_name)} (${fmtSize(a.file_size)})</a>`).join('')}
+                    </div>` : ''}
+
+                  <div class="space-y-2.5">
+                    <div class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Comments (${(sel.comments || []).length})</div>
+                    ${(sel.comments || []).length === 0 ? '<div class="text-xs text-slate-400 italic">No replies yet.</div>' : (sel.comments || []).map((c) => `
+                      <div class="p-3 rounded-xl border ${c.is_product_team ? 'bg-indigo-50/70 border-indigo-200' : 'bg-slate-50 border-slate-200'}">
+                        <div class="flex justify-between text-[11px] mb-1">
+                          <span class="font-bold text-slate-900">${escapeHtml(c.author_name)}</span>
+                          <span class="text-slate-400">${escapeHtml(c.created_at_fmt || '')}</span>
+                        </div>
+                        ${c.body ? `<div class="text-xs text-slate-800 whitespace-pre-line">${escapeHtml(c.body)}</div>` : ''}
+                        ${(c.attachments || []).length ? `<div class="flex flex-wrap gap-1.5 mt-2">${c.attachments.map((a) => `<a href="${dlUrl(a.id)}" target="_blank" class="px-2 py-1 rounded bg-white border border-indigo-200 text-indigo-700 text-[11px] font-semibold"><i class="bi bi-download me-1"></i>${escapeHtml(a.file_name)}</a>`).join('')}</div>` : ''}
+                      </div>`).join('')}
+                  </div>
+
+                  <form id="adm-sup-reply-form" data-tid="${sel.id}" class="pt-3 border-t border-slate-200 space-y-2">
+                    <textarea id="adm-sup-reply-body" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" placeholder="Reply as Product Team…"></textarea>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <input type="file" id="adm-sup-reply-files" multiple accept="*/*" class="text-xs" />
+                      <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"><i class="bi bi-send me-1"></i>Post Product Team Reply</button>
+                    </div>
+                  </form>
+                `}
+              </div>
+            </div>
+          </div>`;
       }
 
       async function loadAdminLeaves() {
@@ -2818,6 +2977,44 @@
               showToast(`Saved & synced ${payload.day_of_week.slice(0, 3)} P${payload.period_no}!`, 'emerald');
               broadcastClassroomSync({ type: 'SCHEDULE_SYNC', school_id: state.scheduleSchoolId, teacher_id: tid });
               await loadAdminSchedule();
+            } catch (ex) { showToast(ex.message, 'rose'); }
+          });
+        } else if (state.activeTab === 'support_inbox') {
+          main.innerHTML = renderAdminSupportTab();
+          const reloadSup = async () => { await loadAdminSupport(); renderAll(); };
+          document.getElementById('adm-sup-refresh')?.addEventListener('click', reloadSup);
+          document.getElementById('adm-sup-school')?.addEventListener('change', (e) => { state.admSupSchool = e.target.value; reloadSup(); });
+          document.getElementById('adm-sup-type')?.addEventListener('change', (e) => { state.admSupType = e.target.value; reloadSup(); });
+          document.getElementById('adm-sup-status')?.addEventListener('change', (e) => { state.admSupStatus = e.target.value; reloadSup(); });
+          document.querySelectorAll('[data-pick-sup]').forEach((b) => {
+            b.addEventListener('click', () => { state.selectedSupportTicketId = Number(b.dataset.pickSup); renderAll(); });
+          });
+          document.getElementById('adm-sup-set-status')?.addEventListener('change', async (e) => {
+            try {
+              await apiFetch(`/support/tickets/${e.target.dataset.tid}`, { method: 'PATCH', body: JSON.stringify({ status: e.target.value }) });
+              showToast(`Ticket status updated to ${e.target.value}`, 'emerald');
+              await reloadSup();
+            } catch (ex) { showToast(ex.message, 'rose'); }
+          });
+          document.getElementById('adm-sup-reply-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const tid = e.target.dataset.tid;
+            const body = document.getElementById('adm-sup-reply-body')?.value?.trim() || '';
+            const files = Array.from(document.getElementById('adm-sup-reply-files')?.files || []).slice(0, 5);
+            if (!body && !files.length) { showToast('Write a reply or attach a file.', 'amber'); return; }
+            try {
+              const attachments = await Promise.all(files.map((f) => new Promise((res, rej) => {
+                const fr = new FileReader();
+                fr.onerror = () => rej(new Error(`Could not read ${f.name}`));
+                fr.onload = () => {
+                  const raw = String(fr.result || '');
+                  res({ file_name: f.name, content_type: f.type || 'application/octet-stream', file_base64: raw.includes(',') ? raw.split(',')[1] : raw });
+                };
+                fr.readAsDataURL(f);
+              })));
+              await apiFetch(`/support/tickets/${tid}/comments`, { method: 'POST', body: JSON.stringify({ body, attachments }) });
+              showToast('Product Team reply posted!', 'emerald');
+              await reloadSup();
             } catch (ex) { showToast(ex.message, 'rose'); }
           });
         } else if (state.activeTab === 'leaves') {

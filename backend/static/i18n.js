@@ -450,7 +450,12 @@
   "Configure Workflow & Approvers": "कार्यप्रवाह और अनुमोदक कॉन्फ़िगर करें",
   "PU College Leave Hierarchy": "पीयू कॉलेज अवकाश पदानुक्रम",
   "Degree College Leave Hierarchy": "डिग्री कॉलेज अवकाश पदानुक्रम",
-  "Self-Approval Blocked": "स्व-अनुमोदन अवरुद्ध"
+  "Self-Approval Blocked": "स्व-अनुमोदन अवरुद्ध",
+  "Help & Support": "सहायता एवं समर्थन",
+  "Support & Feedback": "समर्थन एवं प्रतिक्रिया",
+  "Feedback, suggestions, bug reports & email team": "प्रतिक्रिया, सुझाव, बग रिपोर्ट एवं ईमेल सहायता",
+  "Support & Feedback Center": "समर्थन एवं प्रतिक्रिया केंद्र",
+  "Email Product Team": "उत्पाद टीम को ईमेल करें"
 },
     kn: {
   "Central Infrastructure & Multi-School Provisioning": "ಕೇಂದ್ರೀಯ ಮೂಲಸೌಕರ್ಯ ಮತ್ತು ಬಹು-ಶಾಲಾ ನಿರ್ವಹಣೆ",
@@ -893,7 +898,12 @@
   "Configure Workflow & Approvers": "ಕಾರ್ಯಪ್ರವಾಹ ಮತ್ತು ಅನುಮೋದಕರನ್ನು ಕಾನ್ಫಿಗರ್ ಮಾಡಿ",
   "PU College Leave Hierarchy": "ಪಿಯು ಕಾಲೇಜು ರಜೆ ಶ್ರೇಣಿ",
   "Degree College Leave Hierarchy": "ಪದವಿ ಕಾಲೇಜು ರಜೆ ಶ್ರೇಣಿ",
-  "Self-Approval Blocked": "ಸ್ವಯಂ ಅನುಮೋದನೆ ನಿರ್ಬಂಧಿಸಲಾಗಿದೆ"
+  "Self-Approval Blocked": "ಸ್ವಯಂ ಅನುಮೋದನೆ ನಿರ್ಬಂಧಿಸಲಾಗಿದೆ",
+  "Help & Support": "ಸಹಾಯ ಮತ್ತು ಬೆಂಬಲ",
+  "Support & Feedback": "ಬೆಂಬಲ ಮತ್ತು ಪ್ರತಿಕ್ರಿಯೆ",
+  "Feedback, suggestions, bug reports & email team": "ಪ್ರತಿಕ್ರಿಯೆ, ಸಲಹೆಗಳು, ದೋಷ ವರದಿಗಳು ಮತ್ತು ಇಮೇಲ್ ಬೆಂಬಲ",
+  "Support & Feedback Center": "ಬೆಂಬಲ ಮತ್ತು ಪ್ರತಿಕ್ರಿಯೆ ಕೇಂದ್ರ",
+  "Email Product Team": "ಉತ್ಪನ್ನ ತಂಡಕ್ಕೆ ಇಮೇಲ್ ಮಾಡಿ"
 },
   };
 

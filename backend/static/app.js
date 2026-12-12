@@ -57,6 +57,12 @@
     digestWeekEnd: '',
     marksGridMode: 'auto',
     marksGridDirtyKeys: {},
+    supportData: null,
+    supportLoading: false,
+    supportFilterType: 'ALL',
+    supportFilterStatus: 'ALL',
+    supportDraftFiles: [],
+    supportCommentFiles: [],
     teachers: [],
     teacherAttDate: new Date().toISOString().slice(0, 10),
     teacherSubTab: 'attendance', // attendance | reviews
@@ -110,6 +116,7 @@
     { id: 'notices', group: 'Engagement & Staff', label: 'Notice Board', desc: 'Class circulars & announcements', icon: 'bi-megaphone-fill', color: 'text-danger', tone: 'danger' },
     { id: 'teachers', group: 'Engagement & Staff', label: 'Staff Attendance & Reviews', desc: 'Faculty roll call & exam feedback', icon: 'bi-person-workspace', color: 'text-primary', tone: 'primary' },
     { id: 'leaves', group: 'Engagement & Staff', label: 'Leave Management', desc: 'Leave requests & approval workflow', icon: 'bi-calendar2-check-fill', color: 'text-info', tone: 'info' },
+    { id: 'support', group: 'Help & Support', label: 'Support & Feedback', desc: 'Feedback, suggestions, bug reports & email team', icon: 'bi-life-preserver', color: 'text-primary', tone: 'primary' },
     { id: 'udise', group: 'Governance & Compliance', label: 'UDISE+ Validator', desc: 'UDISE+ readiness & CSV export', icon: 'bi-patch-check', color: 'text-success', tone: 'success', mgmtOnly: true },
     { id: 'dpdp', group: 'Governance & Compliance', label: 'DPDP Consent Vault', desc: 'Parental consent & erasure audit', icon: 'bi-shield-lock-fill', color: 'text-success', tone: 'success', mgmtOnly: true },
     { id: 'permissions', group: 'Governance & Compliance', label: 'Role Permissions', desc: 'Teacher & Student access rules', icon: 'bi-sliders', color: 'text-primary', tone: 'primary', mgmtOnly: true },
@@ -895,6 +902,11 @@
       if (state.digestWeekEnd) digQs.set('week_end', state.digestWeekEnd);
       state.principalDigest = await api(`/principal-digest?${digQs.toString()}`).catch(() => null);
     }
+    if (state.activeTab === 'support') {
+      const supQs = new URLSearchParams({ view: state.roleView });
+      if (sid != null) supQs.set('school_id', String(sid));
+      state.supportData = await api(`/support/tickets?${supQs.toString()}`).catch(() => state.supportData);
+    }
     state.leaves = Array.isArray(leavesRes?.leaves) ? leavesRes.leaves : [];
     const cgNow = getCollegeGrants();
     if (cgNow.any) {
@@ -1006,6 +1018,12 @@
     else if (state.activeTab === 'leaves') bodyHtml = viewLeaves();
     else if (state.activeTab === 'schedule') bodyHtml = viewSchedule();
     else if (state.activeTab === 'college') bodyHtml = viewCollegeSuite();
+    else if (state.activeTab === 'support') {
+      if (!state.supportData && !state.supportLoading) {
+        fetchSupportTickets();
+      }
+      bodyHtml = viewSupportCenter();
+    }
     else if (state.activeTab === 'digest') {
       if (!state.principalDigest && !state.digestLoading && canManageFees()) {
         fetchPrincipalDigest();
@@ -5259,6 +5277,360 @@
   }
 
 
+
+  // ---------- Feature: Support, Feedback, Suggestions & Bug Reports (Email-Only Product Contact) ----------
+  function formatFileSize(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function readFilesAsSupportAttachments(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length > 5) {
+      showToast('Maximum 5 files can be attached at once. Only the first 5 were selected.', 'warning');
+    }
+    const picked = files.slice(0, 5);
+    const promises = picked.map((file) => new Promise((resolve, reject) => {
+      if (file.size > 10 * 1024 * 1024) {
+        reject(new Error(`"${file.name}" exceeds the 10 MB limit.`));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error(`Could not read "${file.name}".`));
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const b64 = res.includes(',') ? res.split(',')[1] : res;
+        resolve({
+          file_name: file.name,
+          content_type: file.type || 'application/octet-stream',
+          file_size: file.size,
+          file_base64: b64,
+        });
+      };
+      reader.readAsDataURL(file);
+    }));
+    return Promise.all(promises);
+  }
+
+  function buildSupportMailtoUrl(email, subject, body) {
+    return `mailto:${encodeURIComponent(email || 'support@shikshalite.in')}?subject=${encodeURIComponent(subject || 'ShikshaLite Support')}&body=${encodeURIComponent(body || '')}`;
+  }
+
+  function supportAttachmentDownloadUrl(attId) {
+    const tok = getToken();
+    return `${API_BASE}/support/attachments/${attId}/download${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
+  }
+
+  async function fetchSupportTickets() {
+    state.supportLoading = true;
+    try {
+      const qs = new URLSearchParams({ view: state.roleView });
+      if (state.school?.id != null) qs.set('school_id', String(state.school.id));
+      state.supportData = await api(`/support/tickets?${qs.toString()}`);
+    } catch (err) {
+      showToast(err.message || 'Could not load support tickets.', 'danger');
+    } finally {
+      state.supportLoading = false;
+      if (state.activeTab === 'support') renderView();
+    }
+  }
+
+  function viewSupportCenter() {
+    const sd = state.supportData;
+    const supportEmail = sd?.support_email || 'support@shikshalite.in';
+    const sum = sd?.summary || { total: 0, open: 0, in_review: 0, resolved: 0, feedback: 0, suggestions: 0, bugs: 0 };
+    const tickets = Array.isArray(sd?.tickets) ? sd.tickets : [];
+    const fType = state.supportFilterType || 'ALL';
+    const fStatus = state.supportFilterStatus || 'ALL';
+    const el = getEducationLevel();
+    const instBadge = el === 'PU_COLLEGE' ? 'PU College' : (el === 'DEGREE_COLLEGE' ? 'Degree College' : (el === 'COMPOSITE' ? 'Composite Campus' : 'K-10 School'));
+    const roleLabel = state.roleView === 'teacher' ? getFacultyLabel(false) : (state.roleView === 'student' ? 'Student' : 'Management');
+
+    const filtered = tickets.filter((t) => {
+      if (fType !== 'ALL' && t.ticket_type !== fType) return false;
+      if (fStatus !== 'ALL') {
+        if (fStatus === 'RESOLVED' && !['RESOLVED', 'CLOSED'].includes(t.status)) return false;
+        if (fStatus !== 'RESOLVED' && t.status !== fStatus) return false;
+      }
+      return true;
+    });
+
+    const typeBadge = (tp) => ({
+      FEEDBACK: '<span class="badge text-bg-info-subtle text-info-emphasis border border-info-subtle"><i class="bi bi-chat-heart me-1"></i>Feedback</span>',
+      SUGGESTION: '<span class="badge text-bg-primary-subtle text-primary-emphasis border border-primary-subtle"><i class="bi bi-lightbulb me-1"></i>Suggestion</span>',
+      BUG_REPORT: '<span class="badge text-bg-danger-subtle text-danger-emphasis border border-danger-subtle"><i class="bi bi-bug me-1"></i>Bug Report</span>',
+    }[tp] || `<span class="badge text-bg-secondary">${esc(tp)}</span>`);
+
+    const statusBadge = (st) => ({
+      OPEN: '<span class="badge text-bg-warning">Open</span>',
+      IN_REVIEW: '<span class="badge text-bg-info">In Review</span>',
+      RESOLVED: '<span class="badge text-bg-success">Resolved</span>',
+      CLOSED: '<span class="badge text-bg-secondary">Closed</span>',
+    }[st] || `<span class="badge text-bg-light border text-dark">${esc(st)}</span>`);
+
+    const directMailHref = buildSupportMailtoUrl(
+      supportEmail,
+      `[ShikshaLite Support] ${state.school?.short_name || 'Campus'} (${instBadge}) — ${roleLabel}`,
+      `Institution: ${state.school?.name || ''}\nInstitution Type: ${instBadge}\nPortal Role: ${roleLabel}\nName: ${state.session?.display_name || ''}\n\nMessage:\n`
+    );
+
+    return `
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <h4 class="fw-bold mb-0"><i class="bi bi-life-preserver text-primary me-2"></i>Support &amp; Feedback Center</h4>
+            <span class="badge text-bg-light border text-secondary">${esc(instBadge)} • ${esc(roleLabel)}</span>
+          </div>
+          <div class="small text-muted">Share feedback, feature suggestions, or bug reports with comments &amp; file attachments (all file types)</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" id="btn-refresh-support" class="btn btn-outline-secondary btn-sm fw-semibold">
+            <i class="bi bi-arrow-clockwise me-1"></i>Refresh
+          </button>
+          <button type="button" id="btn-open-new-support" class="btn btn-primary btn-sm fw-semibold">
+            <i class="bi bi-plus-lg me-1"></i>New Feedback / Bug Report
+          </button>
+        </div>
+      </div>
+
+      <!-- Email-Only Product Team Contact Banner -->
+      <div class="card border-0 shadow-sm rounded-4 mb-3 bg-primary-subtle border border-primary-subtle">
+        <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div class="d-flex align-items-start gap-3">
+            <div class="rounded-3 bg-primary text-white d-flex align-items-center justify-content-center shrink-0" style="width:42px;height:42px;">
+              <i class="bi bi-envelope-at-fill fs-5"></i>
+            </div>
+            <div>
+              <div class="fw-bold text-dark">Contact Product Team — Email Only</div>
+              <div class="small text-muted">
+                Direct product team support is available <strong>by email only</strong> at
+                <a href="${directMailHref}" class="fw-bold font-monospace text-primary text-decoration-none">${esc(supportEmail)}</a>.
+                You can also submit and track tickets with comments and any file attachments right here.
+              </div>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="btn-copy-support-email" class="btn btn-white bg-white border btn-sm fw-semibold" data-email="${esc(supportEmail)}">
+              <i class="bi bi-clipboard me-1"></i>Copy Email
+            </button>
+            <a href="${directMailHref}" class="btn btn-primary btn-sm fw-semibold">
+              <i class="bi bi-envelope-fill me-1"></i>Email Product Team
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI Strip -->
+      <div class="row g-3 mb-3">
+        <div class="col-6 col-md-3">
+          <div class="sl-kpi-card p-3">
+            <div class="small text-muted fw-semibold">Total Submissions</div>
+            <div class="fs-4 fw-bold text-primary mt-1">${sum.total || 0}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="sl-kpi-card p-3">
+            <div class="small text-muted fw-semibold">Open / In Review</div>
+            <div class="fs-4 fw-bold text-warning mt-1">${(sum.open || 0) + (sum.in_review || 0)}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="sl-kpi-card p-3">
+            <div class="small text-muted fw-semibold">Bug Reports</div>
+            <div class="fs-4 fw-bold text-danger mt-1">${sum.bugs || 0}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="sl-kpi-card p-3">
+            <div class="small text-muted fw-semibold">Resolved</div>
+            <div class="fs-4 fw-bold text-success mt-1">${sum.resolved || 0}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter Bar -->
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex flex-wrap gap-1">
+          ${[
+            { k: 'ALL', lbl: `All (${sum.total || 0})` },
+            { k: 'FEEDBACK', lbl: `Feedback (${sum.feedback || 0})` },
+            { k: 'SUGGESTION', lbl: `Suggestions (${sum.suggestions || 0})` },
+            { k: 'BUG_REPORT', lbl: `Bug Reports (${sum.bugs || 0})` },
+          ].map((b) => `<button type="button" class="btn btn-sm ${fType === b.k ? 'btn-dark' : 'btn-white bg-white border'} fw-semibold btn-sup-filter-type" data-type="${b.k}">${b.lbl}</button>`).join('')}
+        </div>
+        <select id="sup-filter-status" class="form-select form-select-sm" style="width:auto; min-width:150px;">
+          <option value="ALL" ${fStatus === 'ALL' ? 'selected' : ''}>All Statuses</option>
+          <option value="OPEN" ${fStatus === 'OPEN' ? 'selected' : ''}>Open</option>
+          <option value="IN_REVIEW" ${fStatus === 'IN_REVIEW' ? 'selected' : ''}>In Review</option>
+          <option value="RESOLVED" ${fStatus === 'RESOLVED' ? 'selected' : ''}>Resolved / Closed</option>
+        </select>
+      </div>
+
+      ${!sd && state.supportLoading ? `
+        <div class="card border-0 shadow-sm rounded-4 p-5 text-center">
+          <div class="spinner-border text-primary mx-auto mb-2"></div>
+          <div class="small text-muted">Loading support tickets…</div>
+        </div>
+      ` : filtered.length === 0 ? `
+        <div class="card border-0 shadow-sm rounded-4 p-5 text-center">
+          <div class="fs-2 text-muted mb-2"><i class="bi bi-inbox"></i></div>
+          <div class="fw-bold text-dark">No submissions yet</div>
+          <div class="small text-muted mb-3">Click <strong>New Feedback / Bug Report</strong> to send feedback, suggest a feature, or attach screenshots/files for a bug report.</div>
+          <div>
+            <button type="button" class="btn btn-primary btn-sm fw-semibold btn-sup-empty-new">
+              <i class="bi bi-plus-lg me-1"></i>Submit Your First Ticket
+            </button>
+          </div>
+        </div>
+      ` : `<div class="d-flex flex-column gap-3">
+        ${filtered.map((t) => {
+          const mailHref = buildSupportMailtoUrl(
+            t.support_email || supportEmail,
+            `[${t.ticket_code}] [${t.ticket_type}] ${t.subject}`,
+            `Ticket ID: ${t.ticket_code}\nInstitution: ${t.school_name || state.school?.name || ''}\nReporter: ${t.reporter_name} (${t.reporter_role})\n\nFollow-up message:\n`
+          );
+          return `
+            <div class="card border-0 shadow-sm rounded-4">
+              <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="font-monospace fw-bold text-primary small">${esc(t.ticket_code)}</span>
+                    ${typeBadge(t.ticket_type)}
+                    ${statusBadge(t.status)}
+                    ${t.priority === 'HIGH' || t.priority === 'URGENT' ? `<span class="badge text-bg-danger">${esc(t.priority)}</span>` : ''}
+                    ${t.module_ref ? `<span class="badge text-bg-light border text-secondary">${esc(t.module_ref)}</span>` : ''}
+                  </div>
+                  <div class="small text-muted">${esc(t.created_at_fmt || '')}</div>
+                </div>
+                <h6 class="fw-bold text-dark mb-1">${esc(t.subject)}</h6>
+                <p class="small text-muted mb-2" style="white-space: pre-line;">${esc(t.description.length > 260 ? t.description.slice(0, 260) + '…' : t.description)}</p>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top small">
+                  <div class="text-muted d-flex flex-wrap align-items-center gap-3">
+                    <span><i class="bi bi-person me-1"></i>${esc(t.reporter_name)} <span class="text-capitalize">(${esc(t.reporter_role)})</span></span>
+                    <span><i class="bi bi-chat-dots me-1"></i>${t.comment_count || 0} comment(s)</span>
+                    <span><i class="bi bi-paperclip me-1"></i>${t.attachment_count || 0} file(s)</span>
+                  </div>
+                  <div class="d-flex flex-wrap gap-2">
+                    <a href="${mailHref}" class="btn btn-outline-secondary btn-sm fw-semibold" title="Email Product Team about this ticket">
+                      <i class="bi bi-envelope me-1"></i>Email Team
+                    </a>
+                    <button type="button" class="btn btn-primary btn-sm fw-semibold btn-open-support-detail" data-ticket-id="${t.id}">
+                      <i class="bi bi-chat-left-text me-1"></i>Comments &amp; Files
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`}
+    `;
+  }
+
+  function renderSelectedFilesBadges(targetId, filesArr, onRemoveFn) {
+    const el = document.getElementById(targetId);
+    if (!el) return;
+    if (!filesArr || !filesArr.length) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = filesArr.map((f, idx) => `
+      <span class="badge text-bg-light border text-dark d-inline-flex align-items-center gap-1 py-1 px-2">
+        <i class="bi bi-file-earmark-arrow-up text-primary"></i>
+        <span>${esc(f.file_name)} (${formatFileSize(f.file_size)})</span>
+        <button type="button" class="btn-close" style="font-size:0.55rem;" data-rm-idx="${idx}" aria-label="Remove"></button>
+      </span>`).join('');
+    el.querySelectorAll('[data-rm-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => onRemoveFn(Number(btn.dataset.rmIdx)));
+    });
+  }
+
+  function openNewSupportModal() {
+    state.supportDraftFiles = [];
+    document.getElementById('form-support-ticket')?.reset();
+    const emEl = document.getElementById('sup-email');
+    if (emEl) emEl.value = state.session?.meta?.email || state.session?.meta?.username || '';
+    const lbl = document.getElementById('sup-modal-email-label');
+    if (lbl) lbl.textContent = state.supportData?.support_email || 'support@shikshalite.in';
+    renderSelectedFilesBadges('sup-files-preview', [], () => {});
+    showModal('supportTicketModal');
+  }
+
+  function renderSupportDetailModalBody(ticket) {
+    if (!ticket) return;
+    const supportEmail = ticket.support_email || state.supportData?.support_email || 'support@shikshalite.in';
+    document.getElementById('sup-comment-ticket-id').value = String(ticket.id);
+    document.getElementById('sup-det-title').innerHTML = `<i class="bi bi-life-preserver text-primary me-2"></i>${esc(ticket.ticket_code)} — ${esc(ticket.subject)}`;
+    document.getElementById('sup-det-subtitle').textContent = `${ticket.ticket_type.replace('_', ' ')} • ${ticket.status} • Submitted by ${ticket.reporter_name} (${ticket.reporter_role}) on ${ticket.created_at_fmt || ''}`;
+
+    const mailHref = buildSupportMailtoUrl(
+      supportEmail,
+      `[${ticket.ticket_code}] [${ticket.ticket_type}] ${ticket.subject}`,
+      `Ticket ID: ${ticket.ticket_code}\nInstitution: ${ticket.school_name || state.school?.name || ''}\nReporter: ${ticket.reporter_name} (${ticket.reporter_role})\n\nFollow-up:\n`
+    );
+
+    const renderAtts = (atts) => (!atts || !atts.length) ? '' : `
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        ${atts.map((a) => `
+          <a href="${esc(supportAttachmentDownloadUrl(a.id))}" target="_blank" rel="noopener"
+             class="badge text-bg-white border text-primary text-decoration-none py-2 px-2 d-inline-flex align-items-center gap-1">
+            <i class="bi bi-download"></i>
+            <span>${esc(a.file_name)}</span>
+            <span class="text-muted">(${formatFileSize(a.file_size)})</span>
+          </a>`).join('')}
+      </div>`;
+
+    const comments = ticket.comments || [];
+    const bodyEl = document.getElementById('sup-det-body');
+    if (!bodyEl) return;
+    bodyEl.innerHTML = `
+      <div class="p-3 rounded-3 border bg-light mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small">
+          <div class="d-flex flex-wrap gap-1">
+            <span class="badge text-bg-primary">${esc(ticket.ticket_type.replace('_', ' '))}</span>
+            <span class="badge text-bg-secondary">${esc(ticket.status)}</span>
+            <span class="badge text-bg-light border text-dark">Priority: ${esc(ticket.priority)}</span>
+            ${ticket.module_ref ? `<span class="badge text-bg-light border text-dark">${esc(ticket.module_ref)}</span>` : ''}
+          </div>
+          <a href="${mailHref}" class="btn btn-outline-primary btn-sm fw-semibold">
+            <i class="bi bi-envelope me-1"></i>Email Product Team (${esc(supportEmail)})
+          </a>
+        </div>
+        <div class="small text-dark" style="white-space: pre-line;">${esc(ticket.description)}</div>
+        ${renderAtts(ticket.attachments)}
+      </div>
+
+      <div class="fw-bold small text-uppercase text-muted mb-2"><i class="bi bi-chat-dots me-1"></i>Comment Thread (${comments.length})</div>
+      ${comments.length === 0 ? `
+        <div class="alert alert-light border text-center small text-muted py-3 mb-0">No comments yet. Add a comment or attach additional files below.</div>
+      ` : `<div class="d-flex flex-column gap-2">
+        ${comments.map((cm) => `
+          <div class="p-3 rounded-3 border ${cm.is_product_team ? 'bg-primary-subtle border-primary-subtle' : 'bg-white'}">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-1 small">
+              <div>
+                <strong class="text-dark">${esc(cm.author_name)}</strong>
+                ${cm.is_product_team ? '<span class="badge text-bg-primary ms-1">Product Team</span>' : `<span class="badge text-bg-light border text-secondary ms-1 text-capitalize">${esc(cm.author_role)}</span>`}
+              </div>
+              <span class="text-muted">${esc(cm.created_at_fmt || '')}</span>
+            </div>
+            ${cm.body ? `<div class="small text-dark" style="white-space: pre-line;">${esc(cm.body)}</div>` : ''}
+            ${renderAtts(cm.attachments)}
+          </div>`).join('')}
+      </div>`}
+    `;
+  }
+
+  function openSupportTicketDetailModal(ticketId) {
+    const t = (state.supportData?.tickets || []).find((x) => Number(x.id) === Number(ticketId));
+    if (!t) return;
+    state.supportCommentFiles = [];
+    document.getElementById('form-support-comment')?.reset();
+    renderSelectedFilesBadges('sup-comment-files-preview', [], () => {});
+    renderSupportDetailModalBody(t);
+    showModal('supportDetailModal');
+  }
+
   // ---------- Feature: Monday-Morning Principal Digest (1-Page Printable Weekly Summary) ----------
   async function fetchPrincipalDigest() {
     if (!canManageFees()) return;
@@ -7688,6 +8060,31 @@
       fetchPrincipalDigest();
     });
     document.getElementById('btn-refresh-digest')?.addEventListener('click', () => fetchPrincipalDigest());
+    document.getElementById('btn-refresh-support')?.addEventListener('click', () => fetchSupportTickets());
+    document.getElementById('btn-open-new-support')?.addEventListener('click', openNewSupportModal);
+    document.querySelectorAll('.btn-sup-empty-new').forEach((b) => b.addEventListener('click', openNewSupportModal));
+    document.getElementById('btn-copy-support-email')?.addEventListener('click', async (e) => {
+      const em = e.currentTarget.dataset.email || 'support@shikshalite.in';
+      try {
+        await navigator.clipboard.writeText(em);
+        showToast(`Copied product team email: ${em}`);
+      } catch (_) {
+        showToast(`Product team email: ${em}`, 'info');
+      }
+    });
+    document.querySelectorAll('.btn-sup-filter-type').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.supportFilterType = b.dataset.type || 'ALL';
+        renderView();
+      });
+    });
+    document.getElementById('sup-filter-status')?.addEventListener('change', (e) => {
+      state.supportFilterStatus = e.target.value || 'ALL';
+      renderView();
+    });
+    document.querySelectorAll('.btn-open-support-detail').forEach((b) => {
+      b.addEventListener('click', () => openSupportTicketDetailModal(b.dataset.ticketId));
+    });
     document.getElementById('btn-print-digest')?.addEventListener('click', () => {
       const sheet = document.getElementById('principal-digest-sheet');
       if (!sheet) return;
@@ -9667,6 +10064,114 @@
         showToast('Leave request submitted!');
         await loadAllData();
       } catch (err) { showToast(err.message, 'danger'); }
+    });
+
+    // Support & Feedback static modal listeners (All File Types)
+    document.getElementById('sup-files')?.addEventListener('change', async (e) => {
+      try {
+        state.supportDraftFiles = await readFilesAsSupportAttachments(e.target.files);
+        const onRm = (idx) => {
+          state.supportDraftFiles.splice(idx, 1);
+          renderSelectedFilesBadges('sup-files-preview', state.supportDraftFiles, onRm);
+        };
+        renderSelectedFilesBadges('sup-files-preview', state.supportDraftFiles, onRm);
+      } catch (err) {
+        showToast(err.message, 'danger');
+        e.target.value = '';
+      }
+    });
+
+    document.getElementById('form-support-ticket')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-submit-support-ticket');
+      const prevHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Submitting…';
+      try {
+        const created = await api('/support/tickets', {
+          method: 'POST',
+          body: JSON.stringify({
+            school_id: state.school?.id,
+            ticket_type: document.getElementById('sup-type').value,
+            priority: document.getElementById('sup-priority').value,
+            module_ref: document.getElementById('sup-module').value,
+            subject: document.getElementById('sup-subject').value.trim(),
+            description: document.getElementById('sup-description').value.trim(),
+            reporter_email: document.getElementById('sup-email').value.trim(),
+            grade: state.activeGrade || '',
+            attachments: state.supportDraftFiles.map((f) => ({
+              file_name: f.file_name,
+              content_type: f.content_type,
+              file_base64: f.file_base64,
+            })),
+          }),
+        });
+        state.supportDraftFiles = [];
+        e.target.reset();
+        renderSelectedFilesBadges('sup-files-preview', [], () => {});
+        hideModal('supportTicketModal');
+        showToast(`Submitted ${created.ticket_code}! Thank you for your feedback.`);
+        await fetchSupportTickets();
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
+    });
+
+    document.getElementById('sup-comment-files')?.addEventListener('change', async (e) => {
+      try {
+        state.supportCommentFiles = await readFilesAsSupportAttachments(e.target.files);
+        const onRm = (idx) => {
+          state.supportCommentFiles.splice(idx, 1);
+          renderSelectedFilesBadges('sup-comment-files-preview', state.supportCommentFiles, onRm);
+        };
+        renderSelectedFilesBadges('sup-comment-files-preview', state.supportCommentFiles, onRm);
+      } catch (err) {
+        showToast(err.message, 'danger');
+        e.target.value = '';
+      }
+    });
+
+    document.getElementById('form-support-comment')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const tid = document.getElementById('sup-comment-ticket-id')?.value;
+      const body = document.getElementById('sup-comment-body')?.value?.trim() || '';
+      if (!tid) return;
+      if (!body && !state.supportCommentFiles.length) {
+        showToast('Enter a comment or attach a file first.', 'warning');
+        return;
+      }
+      const btn = document.getElementById('btn-submit-support-comment');
+      const prevHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Posting…';
+      try {
+        const updatedTicket = await api(`/support/tickets/${tid}/comments`, {
+          method: 'POST',
+          body: JSON.stringify({
+            body,
+            attachments: state.supportCommentFiles.map((f) => ({
+              file_name: f.file_name,
+              content_type: f.content_type,
+              file_base64: f.file_base64,
+            })),
+          }),
+        });
+        state.supportCommentFiles = [];
+        document.getElementById('sup-comment-body').value = '';
+        document.getElementById('sup-comment-files').value = '';
+        renderSelectedFilesBadges('sup-comment-files-preview', [], () => {});
+        renderSupportDetailModalBody(updatedTicket);
+        showToast('Comment posted!');
+        await fetchSupportTickets();
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
     });
 
     document.getElementById('form-leave-workflow-config')?.addEventListener('submit', async (e) => {
