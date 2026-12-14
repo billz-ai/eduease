@@ -455,7 +455,12 @@
   "Support & Feedback": "समर्थन एवं प्रतिक्रिया",
   "Feedback, suggestions, bug reports & email team": "प्रतिक्रिया, सुझाव, बग रिपोर्ट एवं ईमेल सहायता",
   "Support & Feedback Center": "समर्थन एवं प्रतिक्रिया केंद्र",
-  "Email Product Team": "उत्पाद टीम को ईमेल करें"
+  "Email Product Team": "उत्पाद टीम को ईमेल करें",
+  "Thumb Roll-Call": "वन-हैंड रोल कॉल",
+  "Table View": "तालिका दृश्य",
+  "Roll Call": "रोल कॉल",
+  "All Present": "सभी उपस्थित",
+  "Save Roll Call": "रोल कॉल सहेजें"
 },
     kn: {
   "Central Infrastructure & Multi-School Provisioning": "ಕೇಂದ್ರೀಯ ಮೂಲಸೌಕರ್ಯ ಮತ್ತು ಬಹು-ಶಾಲಾ ನಿರ್ವಹಣೆ",
@@ -903,7 +908,12 @@
   "Support & Feedback": "ಬೆಂಬಲ ಮತ್ತು ಪ್ರತಿಕ್ರಿಯೆ",
   "Feedback, suggestions, bug reports & email team": "ಪ್ರತಿಕ್ರಿಯೆ, ಸಲಹೆಗಳು, ದೋಷ ವರದಿಗಳು ಮತ್ತು ಇಮೇಲ್ ಬೆಂಬಲ",
   "Support & Feedback Center": "ಬೆಂಬಲ ಮತ್ತು ಪ್ರತಿಕ್ರಿಯೆ ಕೇಂದ್ರ",
-  "Email Product Team": "ಉತ್ಪನ್ನ ತಂಡಕ್ಕೆ ಇಮೇಲ್ ಮಾಡಿ"
+  "Email Product Team": "ಉತ್ಪನ್ನ ತಂಡಕ್ಕೆ ಇಮೇಲ್ ಮಾಡಿ",
+  "Thumb Roll-Call": "ಒನ್-ಹ್ಯಾಂಡ್ ರೋಲ್ ಕಾಲ್",
+  "Table View": "ಕೋಷ್ಟಕ ನೋಟ",
+  "Roll Call": "ರೋಲ್ ಕಾಲ್",
+  "All Present": "ಎಲ್ಲರೂ ಹಾಜರು",
+  "Save Roll Call": "ರೋಲ್ ಕಾಲ್ ಉಳಿಸಿ"
 },
   };
 

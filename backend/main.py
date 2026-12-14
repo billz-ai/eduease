@@ -3764,6 +3764,18 @@ class AttendanceUpdate(BaseModel):
     status: str  # PRESENT, ABSENT, or HALF-DAY
 
 
+class RollCallEntry(BaseModel):
+    student_id: int
+    status: str = "PRESENT"  # PRESENT | HALF-DAY | ABSENT
+
+
+class RollCallBatchPayload(BaseModel):
+    school_id: Optional[int] = None
+    grade: str = "5-A"
+    att_date: Optional[str] = ""
+    entries: List[RollCallEntry] = []
+
+
 class SchoolCreate(BaseModel):
     name: str
     short_name: Optional[str] = None
@@ -8439,6 +8451,109 @@ def update_attendance(student_id: int, payload: AttendanceUpdate, _session: dict
         )
         conn.commit()
         return sanitize_student_row(updated)
+    finally:
+        cur.close()
+        conn.close()
+
+
+
+
+@app.post("/api/v1/attendance/roll-call")
+def save_batch_roll_call(
+    payload: RollCallBatchPayload,
+    session: dict = Depends(require_roles("admin", "management", "teacher")),
+    x_actor_view: Optional[str] = Header(default=None, alias="X-Actor-View"),
+):
+    """
+    One-Handed Mobile Roll-Call atomic batch save.
+    Commits the entire class (defaulting everyone to PRESENT and saving the 3-5 tapped absentees/half-days)
+    in a single PostgreSQL transaction and returns the absentee list for 1-tap parent WhatsApp alerts.
+    """
+    scoped_sid = enforce_school_scope(session, payload.school_id)
+    target_grade = clean_text(payload.grade or "5-A", 60) or "5-A"
+    today_iso = _now_ist().strftime("%Y-%m-%d")
+    att_date = clean_text(payload.att_date, 20) or today_iso
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", att_date):
+        raise HTTPException(status_code=400, detail="Attendance date must be in YYYY-MM-DD format.")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        sid = scoped_sid if scoped_sid is not None else default_school_id(cur)
+        if sid is None:
+            raise HTTPException(status_code=400, detail="School not found.")
+
+        cur.execute(
+            "SELECT * FROM students WHERE school_id = %s AND grade = %s AND COALESCE(erased, FALSE) = FALSE ORDER BY roll_no ASC;",
+            (sid, target_grade),
+        )
+        class_students = [dict(r) for r in cur.fetchall()]
+        if not class_students:
+            raise HTTPException(status_code=404, detail=f"No active students found in {target_grade}.")
+
+        overrides = {}
+        for item in (payload.entries or []):
+            overrides[int(item.student_id)] = normalize_attendance_status(item.status)
+
+        present_cnt = 0
+        half_cnt = 0
+        absent_cnt = 0
+        absentees = []
+        is_today = (att_date == today_iso)
+
+        for stu in class_students:
+            st_id = int(stu["id"])
+            final_status = overrides.get(st_id, "PRESENT")
+            cur.execute(
+                """
+                INSERT INTO attendance_history (student_id, school_id, att_date, status)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (student_id, att_date)
+                DO UPDATE SET status = EXCLUDED.status;
+                """,
+                (st_id, sid, att_date, final_status),
+            )
+            if is_today:
+                cur.execute("UPDATE students SET status = %s WHERE id = %s;", (final_status, st_id))
+
+            if final_status == "PRESENT":
+                present_cnt += 1
+            elif final_status == "HALF-DAY":
+                half_cnt += 1
+            else:
+                absent_cnt += 1
+
+            if final_status in ("ABSENT", "HALF-DAY"):
+                s_clean = sanitize_student_row(stu)
+                absentees.append({
+                    "student_id": st_id,
+                    "roll_no": s_clean["roll_no"],
+                    "full_name": s_clean["full_name"],
+                    "grade": s_clean["grade"],
+                    "status": final_status,
+                    "whatsapp_consent": bool((s_clean.get("dpdp_consent") or {}).get("whatsapp", True)),
+                    "alert_contacts": s_clean.get("alert_contacts") or {"target_type": "NONE", "recipients": []},
+                })
+
+        record_activity_log(
+            cur, sid, session, "ENTRY", "Attendance",
+            f"Completed 1-handed roll call for {target_grade} ({att_date}): {present_cnt} Present, {half_cnt} Half-Day, {absent_cnt} Absent",
+            grade=target_grade,
+            target_name=f"{len(class_students)} Student(s)",
+            actor_view=x_actor_view,
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "school_id": sid,
+            "grade": target_grade,
+            "att_date": att_date,
+            "total": len(class_students),
+            "present": present_cnt,
+            "half_day": half_cnt,
+            "absent": absent_cnt,
+            "absentees": absentees,
+        }
     finally:
         cur.close()
         conn.close()

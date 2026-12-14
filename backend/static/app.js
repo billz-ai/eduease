@@ -63,6 +63,11 @@
     supportFilterStatus: 'ALL',
     supportDraftFiles: [],
     supportCommentFiles: [],
+    attViewMode: 'auto', // auto (rollcall on phones, table on desktop) | rollcall | table
+    rollCallDraft: null, // { gradeKey, date, map: { [stuId]: 'PRESENT'|'ABSENT'|'HALF-DAY' }, dirty: false, startedAt: 0 }
+    rollCallFilter: 'ALL',
+    rollCallSearch: '',
+    rollCallLastSaved: null,
     teachers: [],
     teacherAttDate: new Date().toISOString().slice(0, 10),
     teacherSubTab: 'attendance', // attendance | reviews
@@ -696,11 +701,100 @@
     window.__slGreetingTimer = setInterval(refreshLiveGreetings, 30000);
   }
 
+  function getMobileDailyDockItems(visibleItems) {
+    const visibleMap = new Map(visibleItems.map((it) => [it.id, it]));
+    const shortLabels = {
+      overview: 'Hub',
+      attendance: 'Roll Call',
+      reports: 'Marks',
+      diary: 'Diary',
+      leaves: 'Leaves',
+      fees: 'Fees',
+      notices: 'Notices',
+      students: 'Students',
+      schedule: 'Schedule',
+      college: 'College',
+      support: 'Support',
+    };
+    // Role-tailored priority order for top 4 daily modules
+    const priorityByRole = state.roleView === 'student'
+      ? ['diary', 'reports', 'notices', 'leaves', 'fees', 'calendar', 'support']
+      : (state.roleView === 'teacher'
+        ? ['attendance', 'reports', 'diary', 'leaves', 'schedule', 'students', 'notices']
+        : ['attendance', 'fees', 'leaves', 'notices', 'reports', 'students', 'digest']);
+
+    const top4 = [];
+    for (const id of priorityByRole) {
+      if (top4.length >= 4) break;
+      const item = visibleMap.get(id);
+      if (item) {
+        const disp = getNavItemDisplay(item);
+        top4.push({
+          id: item.id,
+          icon: item.icon,
+          label: shortLabels[item.id] || disp.label.split(' ')[0],
+        });
+      }
+    }
+    // Fill any remaining slots from other visible non-overview items
+    for (const item of visibleItems) {
+      if (top4.length >= 4) break;
+      if (item.id === 'overview' || top4.some((x) => x.id === item.id)) continue;
+      const disp = getNavItemDisplay(item);
+      top4.push({
+        id: item.id,
+        icon: item.icon,
+        label: shortLabels[item.id] || disp.label.split(' ')[0],
+      });
+    }
+    // Append Hub ("All") button as 5th slot so all 20+ modules remain 1 thumb tap away
+    top4.push({ id: 'overview', icon: 'bi-grid-1x2-fill', label: 'All' });
+    return top4;
+  }
+
+  function renderMobileBottomNav(visibleItemsArg = null) {
+    const navEl = document.getElementById('mobile-bottom-nav');
+    if (!navEl) return;
+    const visibleItems = visibleItemsArg || NAV_ITEMS.filter(isNavItemVisible);
+    const dockItems = getMobileDailyDockItems(visibleItems);
+    const pendingLeaves = Number(state.leaveSummary?.actionable_by_me || 0) || (Number(state.leaveSummary?.pending || 0) + Number(state.leaveSummary?.recommended || 0));
+    const absentToday = (state.students || []).filter((s) => String(s.status || '').toUpperCase() === 'ABSENT').length;
+
+    navEl.style.gridTemplateColumns = `repeat(${dockItems.length}, minmax(0, 1fr))`;
+    navEl.innerHTML = dockItems.map((item) => {
+      const isActive = state.activeTab === item.id;
+      let badgeCount = 0;
+      if (item.id === 'leaves' && pendingLeaves > 0) badgeCount = pendingLeaves;
+      else if (item.id === 'attendance' && absentToday > 0 && canEditStaff()) badgeCount = absentToday;
+      return `
+        <button type="button" class="sl-mnav-item ${isActive ? 'active' : ''}" data-mnav-tab="${esc(item.id)}" aria-current="${isActive ? 'page' : 'false'}">
+          <i class="bi ${item.icon}"></i>
+          <span class="sl-mnav-label">${esc(item.label)}</span>
+          ${badgeCount > 0 ? `<span class="sl-mnav-badge">${badgeCount > 99 ? '99+' : badgeCount}</span>` : ''}
+        </button>`;
+    }).join('');
+
+    navEl.querySelectorAll('.sl-mnav-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.mnavTab || 'overview';
+        if (nextTab === state.activeTab) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        state.activeTab = nextTab;
+        renderNav();
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      });
+    });
+  }
+
   function renderNav() {
     const visibleItems = NAV_ITEMS.filter(isNavItemVisible);
     if (!visibleItems.some((i) => i.id === state.activeTab)) {
       state.activeTab = 'overview';
     }
+    renderMobileBottomNav(visibleItems);
     window.SL_I18N?.apply(document.body);
   }
 
@@ -1039,6 +1133,9 @@
     root.classList.remove('sl-view-enter');
     void root.offsetWidth;
     root.classList.add('sl-view-enter');
+    renderMobileBottomNav();
+    const rcActive = state.activeTab === 'attendance' && canEditStaff() && (state.attSubTab || 'daily') === 'daily' && isRollCallModeActive();
+    document.body.classList.toggle('sl-rollcall-active', rcActive);
     bindViewEvents();
     window.SL_I18N?.apply(document.body);
   }
@@ -2163,16 +2260,176 @@
     `;
   }
 
+  function isRollCallModeActive() {
+    if (state.attViewMode === 'rollcall') return true;
+    if (state.attViewMode === 'table') return false;
+    return window.innerWidth < 768;
+  }
+
+  function ensureRollCallDraft(forceResetPresent = false) {
+    const gradeKey = `${state.school?.id || 0}::${state.activeGrade || ''}::${todayIso()}`;
+    const existing = state.rollCallDraft;
+    if (!forceResetPresent && existing && existing.gradeKey === gradeKey && existing.map) {
+      // Ensure any newly added student defaults cleanly to PRESENT
+      (state.students || []).forEach((s) => {
+        if (!(s.id in existing.map)) existing.map[s.id] = 'PRESENT';
+      });
+      return existing;
+    }
+    const map = {};
+    (state.students || []).forEach((s) => {
+      if (forceResetPresent) {
+        map[s.id] = 'PRESENT';
+      } else {
+        const cur = String(s.status || 'PRESENT').toUpperCase();
+        map[s.id] = (cur === 'ABSENT' || cur === 'HALF-DAY') ? cur : 'PRESENT';
+      }
+    });
+    state.rollCallDraft = {
+      gradeKey,
+      date: todayIso(),
+      map,
+      dirty: forceResetPresent,
+      startedAt: Date.now(),
+    };
+    return state.rollCallDraft;
+  }
+
+  function getRollCallStats(draftMap) {
+    let present = 0; let absent = 0; let half = 0;
+    (state.students || []).forEach((s) => {
+      const st = draftMap?.[s.id] || 'PRESENT';
+      if (st === 'ABSENT') absent += 1;
+      else if (st === 'HALF-DAY') half += 1;
+      else present += 1;
+    });
+    return { total: (state.students || []).length, present, absent, half };
+  }
+
+  function renderOneHandedRollCallView(editable, canWaNotify) {
+    const draft = ensureRollCallDraft(false);
+    const stats = getRollCallStats(draft.map);
+    const flt = state.rollCallFilter || 'ALL';
+    const q = (state.rollCallSearch || '').trim().toLowerCase();
+
+    const filteredStudents = (state.students || []).filter((s) => {
+      const st = draft.map[s.id] || 'PRESENT';
+      if (flt !== 'ALL' && st !== flt) return false;
+      if (q && !(`${s.roll_no} ${s.full_name}`).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const lastSaved = state.rollCallLastSaved && state.rollCallLastSaved.grade === state.activeGrade && state.rollCallLastSaved.att_date === todayIso()
+      ? state.rollCallLastSaved
+      : null;
+
+    return `
+      <!-- Fast 15-Second Guidance Banner -->
+      <div class="alert alert-success-subtle bg-success-subtle border border-success-subtle rounded-4 py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+        <div>
+          <i class="bi bi-hand-index-thumb-fill text-success me-1"></i>
+          <strong>One-Handed Roll Call:</strong> Everyone defaults to <strong>Present</strong> — just tap the 3–5 absentees, then tap <strong>Save Roll Call</strong>.
+        </div>
+        <button type="button" id="btn-rc-reset-present" class="btn btn-white bg-white border btn-sm fw-semibold py-1">
+          <i class="bi bi-arrow-counterclockwise me-1"></i>All Present
+        </button>
+      </div>
+
+      ${lastSaved && lastSaved.absentees?.length && canWaNotify ? `
+        <div class="card border-0 shadow-sm rounded-4 mb-3 border-start border-4 border-success">
+          <div class="card-body py-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <div class="fw-bold small text-dark">
+                <i class="bi bi-whatsapp text-success me-1"></i>Roll Call Saved (${lastSaved.present}P • ${lastSaved.half_day}H • ${lastSaved.absent}A) — 1-Tap Parent Alerts
+              </div>
+              <button type="button" id="btn-rc-dismiss-saved" class="btn-close" style="font-size:0.7rem;" aria-label="Dismiss"></button>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              ${lastSaved.absentees.map((ab) => `
+                <button type="button" class="btn btn-sm ${ab.status === 'ABSENT' ? 'btn-outline-danger' : 'btn-outline-warning'} fw-semibold btn-att-wa-notify"
+                        data-stu-id="${ab.student_id}" data-status="${esc(ab.status)}">
+                  <i class="bi bi-whatsapp me-1"></i>#${esc(ab.roll_no)} ${esc(ab.full_name)} (${esc(ab.status)})
+                </button>`).join('')}
+            </div>
+          </div>
+        </div>` : ''}
+
+      <!-- Compact Filter Pills & Quick Search -->
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex flex-wrap gap-1">
+          ${[
+            { k: 'ALL', lbl: `All (${stats.total})`, activeCls: 'btn-dark' },
+            { k: 'PRESENT', lbl: `Present (${stats.present})`, activeCls: 'btn-success' },
+            { k: 'ABSENT', lbl: `Absent (${stats.absent})`, activeCls: 'btn-danger' },
+            { k: 'HALF-DAY', lbl: `Half (${stats.half})`, activeCls: 'btn-warning' },
+          ].map((b) => `<button type="button" class="btn btn-sm ${flt === b.k ? b.activeCls : 'btn-white bg-white border'} fw-semibold btn-rc-filter" data-rc-filter="${b.k}">${b.lbl}</button>`).join('')}
+        </div>
+        <div class="input-group input-group-sm" style="max-width: 210px;">
+          <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+          <input type="search" id="rc-search-input" class="form-control" placeholder="Roll or name…" value="${esc(state.rollCallSearch || '')}" />
+        </div>
+      </div>
+
+      <!-- Large Thumb-Friendly Student Card Grid -->
+      ${state.students.length === 0 ? `
+        <div class="card border-0 shadow-sm rounded-4 p-5 text-center text-muted">
+          No students in ${esc(formatClassLabel(state.activeGrade))} yet.
+        </div>
+      ` : filteredStudents.length === 0 ? `
+        <div class="card border-0 shadow-sm rounded-4 p-4 text-center text-muted small">
+          No students match this filter.
+        </div>
+      ` : `
+        <div class="row row-cols-2 row-cols-sm-3 row-cols-lg-4 g-2 g-md-3" id="rc-cards-grid">
+          ${filteredStudents.map((s) => {
+            const st = draft.map[s.id] || 'PRESENT';
+            const stateCls = st === 'ABSENT' ? 'is-absent' : (st === 'HALF-DAY' ? 'is-half' : 'is-present');
+            const statusIcon = st === 'ABSENT' ? 'bi-x-circle-fill' : (st === 'HALF-DAY' ? 'bi-circle-half' : 'bi-check-circle-fill');
+            const statusText = st === 'ABSENT' ? 'ABSENT' : (st === 'HALF-DAY' ? 'HALF-DAY' : 'PRESENT');
+            return `
+              <div class="col">
+                <div class="sl-rc-card ${stateCls}" data-rc-stu-id="${s.id}" role="button" tabindex="0" aria-label="${esc(s.full_name)} — ${statusText}">
+                  <div class="d-flex justify-content-between align-items-center gap-1">
+                    <span class="sl-rc-roll">#${esc(s.roll_no)}</span>
+                    ${editable ? `<button type="button" class="sl-rc-half-btn" data-rc-half-id="${s.id}" title="Mark Half-Day">½ Day</button>` : ''}
+                  </div>
+                  <div class="sl-rc-name">${esc(s.full_name)}</div>
+                  <div class="d-flex justify-content-between align-items-center gap-1 mt-2">
+                    <span class="sl-rc-status-pill"><i class="bi ${statusIcon}"></i>${statusText}</span>
+                    ${st !== 'PRESENT' && canWaNotify ? `<i class="bi bi-whatsapp text-success" title="Parent alert ready on save"></i>` : ''}
+                  </div>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      `}
+
+      <!-- Sticky Thumb-Reachable Save Dock -->
+      ${editable && state.students.length > 0 ? `
+        <div class="sl-rc-sticky-bar d-flex flex-wrap justify-content-between align-items-center gap-2 no-print" id="rc-sticky-bar">
+          <div class="d-flex align-items-center gap-2 small fw-bold">
+            <span class="badge text-bg-success px-2 py-1" id="rc-cnt-present">${stats.present} P</span>
+            <span class="badge text-bg-warning px-2 py-1" id="rc-cnt-half">${stats.half} H</span>
+            <span class="badge text-bg-danger px-2 py-1" id="rc-cnt-absent">${stats.absent} A</span>
+          </div>
+          <button type="button" id="btn-rc-save-all" class="btn btn-primary fw-bold px-4 py-2 rounded-3 flex-grow-1 flex-sm-grow-0">
+            <i class="bi bi-check2-circle me-1"></i>Save Roll Call (${stats.total})
+          </button>
+        </div>` : ''}
+    `;
+  }
+
   function viewAttendance() {
     const editable = canEditStaff();
     const canWaNotify = canSendParentAttendanceWa();
     const activeSub = editable ? (state.attSubTab || 'daily') : 'daily';
+    const rollCallOn = editable && isRollCallModeActive();
 
     return `
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-          <h4 class="fw-bold mb-0">Class ${esc(state.activeGrade)} Student Attendance</h4>
-          <div class="small text-muted">Daily attendance register, parent WhatsApp alerts, monthly &amp; custom date-range reports</div>
+          <h4 class="fw-bold mb-0">${esc(formatClassLabel(state.activeGrade))} Student Attendance</h4>
+          <div class="small text-muted">One-handed thumb roll call, table register, WhatsApp parent alerts &amp; reports</div>
         </div>
         ${editable ? `
           <ul class="nav nav-pills bg-white p-1 rounded-3 border">
@@ -2196,77 +2453,91 @@
 
       ${activeSub === 'daily' ? `
         ${editable ? `
-          <div class="d-flex flex-wrap justify-content-end gap-2 mb-3">
-            <button type="button" id="btn-open-bulk-attendance" class="btn btn-outline-success btn-sm fw-semibold">
-              <i class="bi bi-file-earmark-arrow-up me-1"></i>Import History CSV
-            </button>
-            <button type="button" id="btn-mark-all-present" class="btn btn-success btn-sm fw-semibold">
-              <i class="bi bi-check2-all me-1"></i>Mark All Present
-            </button>
-            <button type="button" id="btn-att-add-student" class="btn btn-primary btn-sm fw-semibold">
-              <i class="bi bi-person-plus me-1"></i>Add Student
-            </button>
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <!-- Mode Switcher: One-Handed Thumb Roll-Call vs Table View -->
+            <div class="btn-group btn-group-sm bg-white rounded-3 shadow-sm" role="group" aria-label="Attendance View Mode">
+              <button type="button" class="btn ${rollCallOn ? 'btn-primary' : 'btn-outline-secondary'} fw-semibold btn-att-view-mode" data-mode="rollcall">
+                <i class="bi bi-phone-fill me-1"></i>Thumb Roll-Call
+              </button>
+              <button type="button" class="btn ${!rollCallOn ? 'btn-primary' : 'btn-outline-secondary'} fw-semibold btn-att-view-mode" data-mode="table">
+                <i class="bi bi-table me-1"></i>Table View
+              </button>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" id="btn-open-bulk-attendance" class="btn btn-outline-success btn-sm fw-semibold">
+                <i class="bi bi-file-earmark-arrow-up me-1"></i>Import CSV
+              </button>
+              ${!rollCallOn ? `
+                <button type="button" id="btn-mark-all-present" class="btn btn-success btn-sm fw-semibold">
+                  <i class="bi bi-check2-all me-1"></i>Mark All Present
+                </button>` : ''}
+              <button type="button" id="btn-att-add-student" class="btn btn-primary btn-sm fw-semibold">
+                <i class="bi bi-person-plus me-1"></i>Add Student
+              </button>
+            </div>
           </div>` : ''}
 
-        <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
-          <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-              <thead class="table-light">
-                <tr>
-                  <th>Roll</th>
-                  <th>Student Name</th>
-                  <th>Status</th>
-                  ${editable ? '<th class="text-end">Parent WhatsApp &amp; Actions</th>' : ''}
-                </tr>
-              </thead>
-              <tbody>
-                ${state.students.length === 0 ? `
-                  <tr><td colspan="${editable ? 4 : 3}" class="text-center py-5 text-muted">No students in Class ${esc(state.activeGrade)} yet.</td></tr>
-                ` : state.students.map((s) => {
-                  const st = String(s.status || 'PRESENT').toUpperCase();
-                  const isAlertStatus = st === 'HALF-DAY' || st === 'ABSENT';
-                  const recs = s.alert_contacts?.recipients || [];
-                  const consentWa = s.dpdp_consent?.whatsapp !== false;
-                  return `
-                    <tr>
-                      <td class="fw-bold font-monospace">${esc(s.roll_no)}</td>
-                      <td>
-                        <div class="fw-semibold">${esc(s.full_name)}</div>
-                        <div class="d-flex flex-wrap gap-1 mt-1">
-                          ${s.commute_mode ? `<span class="badge text-bg-light border text-secondary">${esc(s.commute_mode)}</span>` : ''}
-                          ${canWaNotify && recs.length ? `<span class="badge text-bg-light border text-muted font-monospace"><i class="bi bi-telephone me-1"></i>${esc(recs[0].phone)}</span>` : ''}
-                        </div>
-                      </td>
-                      <td>
-                        <div class="btn-group btn-group-sm" role="group">
-                          ${['PRESENT', 'HALF-DAY', 'ABSENT'].map((opt) => {
-                            const active = st === opt;
-                            const color = opt === 'PRESENT' ? 'success' : opt === 'HALF-DAY' ? 'warning' : 'danger';
-                            return `<button type="button" class="btn ${active ? `btn-${color}` : 'btn-outline-secondary'} btn-att-toggle"
-                                      data-stu-id="${s.id}" data-status="${opt}" ${editable ? '' : 'disabled'}>${opt}</button>`;
-                          }).join('')}
-                        </div>
-                      </td>
-                      ${editable ? `
-                        <td class="text-end">
-                          <div class="d-inline-flex align-items-center gap-1">
-                            ${canWaNotify && isAlertStatus ? `
-                              <button type="button" class="btn ${recs.length && consentWa ? 'btn-success' : 'btn-outline-secondary'} btn-sm fw-semibold btn-att-wa-notify"
-                                      data-stu-id="${s.id}" data-status="${st}"
-                                      title="${!consentWa ? 'DPDP WhatsApp consent is OFF' : recs.length ? 'Send WhatsApp alert to Parent/Guardian' : 'No parent/guardian phone saved'}">
-                                <i class="bi bi-whatsapp me-1"></i>Notify Parent
-                              </button>` : ''}
-                            <button type="button" class="btn btn-outline-danger btn-sm btn-del-stu" data-stu-id="${s.id}" data-stu-name="${esc(s.full_name)}">
-                              <i class="bi bi-trash"></i>
-                            </button>
+        ${rollCallOn ? renderOneHandedRollCallView(editable, canWaNotify) : `
+          <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                  <tr>
+                    <th>Roll</th>
+                    <th>Student Name</th>
+                    <th>Status</th>
+                    ${editable ? '<th class="text-end">Parent WhatsApp &amp; Actions</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${state.students.length === 0 ? `
+                    <tr><td colspan="${editable ? 4 : 3}" class="text-center py-5 text-muted">No students in ${esc(formatClassLabel(state.activeGrade))} yet.</td></tr>
+                  ` : state.students.map((s) => {
+                    const st = String(s.status || 'PRESENT').toUpperCase();
+                    const isAlertStatus = st === 'HALF-DAY' || st === 'ABSENT';
+                    const recs = s.alert_contacts?.recipients || [];
+                    const consentWa = s.dpdp_consent?.whatsapp !== false;
+                    return `
+                      <tr>
+                        <td class="fw-bold font-monospace">${esc(s.roll_no)}</td>
+                        <td>
+                          <div class="fw-semibold">${esc(s.full_name)}</div>
+                          <div class="d-flex flex-wrap gap-1 mt-1">
+                            ${s.commute_mode ? `<span class="badge text-bg-light border text-secondary">${esc(s.commute_mode)}</span>` : ''}
+                            ${canWaNotify && recs.length ? `<span class="badge text-bg-light border text-muted font-monospace"><i class="bi bi-telephone me-1"></i>${esc(recs[0].phone)}</span>` : ''}
                           </div>
-                        </td>` : ''}
-                    </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
+                        </td>
+                        <td>
+                          <div class="btn-group btn-group-sm" role="group">
+                            ${['PRESENT', 'HALF-DAY', 'ABSENT'].map((opt) => {
+                              const active = st === opt;
+                              const color = opt === 'PRESENT' ? 'success' : opt === 'HALF-DAY' ? 'warning' : 'danger';
+                              return `<button type="button" class="btn ${active ? `btn-${color}` : 'btn-outline-secondary'} btn-att-toggle"
+                                        data-stu-id="${s.id}" data-status="${opt}" ${editable ? '' : 'disabled'}>${opt}</button>`;
+                            }).join('')}
+                          </div>
+                        </td>
+                        ${editable ? `
+                          <td class="text-end">
+                            <div class="d-inline-flex align-items-center gap-1">
+                              ${canWaNotify && isAlertStatus ? `
+                                <button type="button" class="btn ${recs.length && consentWa ? 'btn-success' : 'btn-outline-secondary'} btn-sm fw-semibold btn-att-wa-notify"
+                                        data-stu-id="${s.id}" data-status="${st}"
+                                        title="${!consentWa ? 'DPDP WhatsApp consent is OFF' : recs.length ? 'Send WhatsApp alert to Parent/Guardian' : 'No parent/guardian phone saved'}">
+                                  <i class="bi bi-whatsapp me-1"></i>Notify Parent
+                                </button>` : ''}
+                              <button type="button" class="btn btn-outline-danger btn-sm btn-del-stu" data-stu-id="${s.id}" data-stu-name="${esc(s.full_name)}">
+                                <i class="bi bi-trash"></i>
+                              </button>
+                            </div>
+                          </td>` : ''}
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        `}
       ` : activeSub === 'monthly' ? `
         <div class="card border-0 shadow-sm rounded-4 mb-3">
           <div class="card-body py-3">
@@ -7937,6 +8208,110 @@
         state.attSubTab = b.dataset.subtab || 'daily';
         renderView();
       });
+    });
+
+    // One-Handed Mobile Roll-Call Mode bindings
+    document.querySelectorAll('.btn-att-view-mode').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.attViewMode = b.dataset.mode || 'auto';
+        if (state.attViewMode === 'rollcall') ensureRollCallDraft(false);
+        renderView();
+      });
+    });
+
+    document.getElementById('btn-rc-reset-present')?.addEventListener('click', () => {
+      ensureRollCallDraft(true);
+      if (navigator.vibrate) navigator.vibrate(12);
+      showToast('All students reset to PRESENT — tap only the absentees.', 'info');
+      renderView();
+    });
+
+    document.getElementById('btn-rc-dismiss-saved')?.addEventListener('click', () => {
+      state.rollCallLastSaved = null;
+      renderView();
+    });
+
+    document.querySelectorAll('.btn-rc-filter').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.rollCallFilter = b.dataset.rcFilter || 'ALL';
+        renderView();
+      });
+    });
+
+    document.getElementById('rc-search-input')?.addEventListener('input', (e) => {
+      state.rollCallSearch = e.target.value || '';
+      const pos = e.target.selectionStart;
+      renderView();
+      const el = document.getElementById('rc-search-input');
+      if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
+    });
+
+    const applyRollCallCardStatus = (stuId, nextStatus) => {
+      const draft = ensureRollCallDraft(false);
+      draft.map[stuId] = nextStatus;
+      draft.dirty = true;
+      if (navigator.vibrate) navigator.vibrate(nextStatus === 'ABSENT' ? 18 : 10);
+      renderView();
+    };
+
+    document.querySelectorAll('.sl-rc-half-btn').forEach((hb) => {
+      hb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sid = Number(hb.dataset.rcHalfId);
+        const draft = ensureRollCallDraft(false);
+        const cur = draft.map[sid] || 'PRESENT';
+        applyRollCallCardStatus(sid, cur === 'HALF-DAY' ? 'PRESENT' : 'HALF-DAY');
+      });
+    });
+
+    document.querySelectorAll('.sl-rc-card').forEach((card) => {
+      const toggleCard = () => {
+        const sid = Number(card.dataset.rcStuId);
+        const draft = ensureRollCallDraft(false);
+        const cur = draft.map[sid] || 'PRESENT';
+        // Fastest 1-tap default: PRESENT -> ABSENT -> HALF-DAY -> PRESENT
+        const next = cur === 'PRESENT' ? 'ABSENT' : (cur === 'ABSENT' ? 'HALF-DAY' : 'PRESENT');
+        applyRollCallCardStatus(sid, next);
+      };
+      card.addEventListener('click', toggleCard);
+      card.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          toggleCard();
+        }
+      });
+    });
+
+    document.getElementById('btn-rc-save-all')?.addEventListener('click', async () => {
+      const draft = ensureRollCallDraft(false);
+      const entries = (state.students || []).map((s) => ({
+        student_id: Number(s.id),
+        status: draft.map[s.id] || 'PRESENT',
+      }));
+      const btn = document.getElementById('btn-rc-save-all');
+      const prevHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving…';
+      try {
+        const res = await api('/attendance/roll-call', {
+          method: 'POST',
+          body: JSON.stringify({
+            school_id: state.school?.id,
+            grade: state.activeGrade,
+            att_date: todayIso(),
+            entries,
+          }),
+        });
+        const elapsedSec = Math.max(0.5, ((Date.now() - (draft.startedAt || Date.now())) / 1000)).toFixed(1);
+        draft.dirty = false;
+        state.rollCallLastSaved = res;
+        if (navigator.vibrate) navigator.vibrate([15, 30, 15]);
+        showToast(`Roll call saved in ${elapsedSec}s — ${res.present} Present, ${res.half_day} Half-Day, ${res.absent} Absent!`);
+        await loadAllData();
+      } catch (err) {
+        showToast(err.message, 'danger');
+        if (btn) { btn.disabled = false; btn.innerHTML = prevHtml; }
+      }
     });
 
     document.querySelectorAll('.btn-att-toggle').forEach((b) => {
