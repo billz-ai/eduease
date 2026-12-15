@@ -1695,7 +1695,7 @@
         <div class="col-lg-6">
           <div class="card border-0 shadow-sm rounded-4 h-100">
             <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
-              <span class="fw-bold"><i class="bi bi-calendar-event-fill text-success me-2"></i>Upcoming School Calendar</span>
+              <span class="fw-bold"><i class="bi bi-calendar-event-fill text-success me-2"></i>${isCollegeInstitution() ? 'Upcoming College Calendar' : 'Upcoming School Calendar'}</span>
               <button type="button" class="btn btn-light border btn-sm fw-semibold" data-jump-tab="calendar">Open Calendar</button>
             </div>
             <div class="card-body">
