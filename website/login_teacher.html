@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ShikshaLite by Rabsen — Teacher Classroom Login</title>
+  <title>EduEase by Rabsen — Faculty &amp; Teacher Login</title>
+  <link rel="icon" type="image/svg+xml" href="/static/eduease-monogram.svg" />
   <!-- Local-first Bootstrap 5.3.9 & Bootstrap Icons 1.13.2 (100% offline with /static/vendor; auto-falls back to jsDelivr CDN) -->
   <link id="bs-css" rel="stylesheet" href="/static/vendor/bootstrap.min.css"
         onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css';" />
@@ -114,9 +115,9 @@
   <header class="container py-3" style="max-width: 960px;">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex align-items-center gap-2">
-        <span class="sl-teacher-mark"><i class="bi bi-easel2-fill"></i></span>
+        <span class="sl-teacher-mark p-1" data-no-i18n><svg class="ee-monogram-svg" viewBox="0 0 64 64" width="100%" height="100%" aria-label="EE" role="img"><path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="currentColor"/><path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="currentColor"/><circle cx="51.5" cy="13.5" r="3.2" fill="#fde047"/></svg></span>
         <div class="lh-sm">
-          <div class="fw-bold text-dark">ShikshaLite <span class="fw-normal text-muted">by Rabsen</span></div>
+          <div class="fw-bold text-dark">EduEase <span class="fw-normal text-muted">by Rabsen</span></div>
           <div class="small fw-semibold" style="color: #0f766e; font-size: 0.74rem;">Teacher Classroom Portal</div>
         </div>
       </div>
@@ -173,7 +174,7 @@
       <form id="teacher-login-form" class="p-4 d-flex flex-column gap-3" novalidate>
         <!-- Dynamic School Branding Banner (Auto-populated on /{org_slug}/login/teacher) -->
         <div id="slug-school-banner" class="d-none p-3 rounded-4 border bg-light d-flex align-items-center gap-3">
-          <div id="slug-school-logo" class="sl-slug-logo">SL</div>
+          <div id="slug-school-logo" class="sl-slug-logo" data-no-i18n>EE</div>
           <div class="min-w-0 flex-grow-1">
             <div id="slug-school-name" class="fw-bold small text-dark text-truncate"></div>
             <div id="slug-school-sub" class="text-muted text-truncate" style="font-size: 0.74rem;"></div>
@@ -186,7 +187,7 @@
             <span class="input-group-text bg-light text-info"><i class="bi bi-person-badge"></i></span>
             <input id="teacher-ident" type="text" autocomplete="username" required
                    class="form-control"
-                   placeholder="t-01@ghps-indiranagar.shikshalite.in" />
+                   placeholder="t-01@ghps-indiranagar.eduease.in" />
           </div>
         </div>
 
@@ -216,7 +217,7 @@
   </main>
 
   <footer class="py-3 text-center small text-muted">
-    ShikshaLite by Rabsen • Classroom Portal
+    EduEase by Rabsen • Classroom Portal
   </footer>
 
   <!-- Native Bootstrap 5.3 Forgot Password Modal -->
@@ -234,7 +235,7 @@
           <form id="fp-request-form" class="d-flex flex-column gap-3" novalidate>
             <div>
               <label for="fp-ident" class="form-label small fw-semibold mb-1">Username with School Domain or Registered Mobile Number</label>
-              <input id="fp-ident" type="text" required class="form-control form-control-sm" placeholder="t-01@ghps-indiranagar.shikshalite.in or 9845022101" />
+              <input id="fp-ident" type="text" required class="form-control form-control-sm" placeholder="t-01@ghps-indiranagar.eduease.in or 9845022101" />
             </div>
             <button id="fp-req-btn" type="submit" class="btn btn-primary btn-sm fw-bold">
               Send Verification Code <i class="bi bi-arrow-right ms-1"></i>
@@ -288,7 +289,7 @@
   <!-- Local-first Bootstrap 5.3.9 JS Bundle & Localization Engine -->
   <script src="/static/vendor/bootstrap.bundle.min.js"
           onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js';document.head.appendChild(s);"></script>
-  <script src="/static/i18n.js?v=80"></script>
+  <script src="/static/i18n.js?v=81"></script>
   <script>
     (function () {
       'use strict';
@@ -300,7 +301,7 @@
       let API_BASE = `${BACKEND_ORIGIN}/api/v1`;
       const DEFAULT_APP_HOST = (HOST === '127.0.0.1' || HOST === '0.0.0.0') ? 'localhost' : HOST;
       const IS_LOCAL_HOST = ['localhost', '127.0.0.1', '0.0.0.0'].includes(HOST) || /^192\.168\.|^10\./.test(HOST);
-      const _savedAppUrl = (localStorage.getItem('shikshalite_admin_app_url') || '').trim();
+      const _savedAppUrl = ((localStorage.getItem('eduease_admin_app_url') || localStorage.getItem('shikshalite_admin_app_url')) || '').trim();
       const _isStaleViteUrl = /:517[34](?:\/|$)/i.test(_savedAppUrl) || (!IS_LOCAL_HOST && /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.|10\.)/i.test(_savedAppUrl));
       const _validSavedAppUrl = (_savedAppUrl && !_isStaleViteUrl) ? _savedAppUrl : '';
       const APP_BASE = IS_VITE ? window.location.origin : (_validSavedAppUrl || '/app');
@@ -370,7 +371,7 @@
             return;
           }
           BOUND_SCHOOL = data;
-          document.title = `${data.short_name || data.name} — Teacher Login | ShikshaLite`;
+          document.title = `${data.short_name || data.name} — Teacher Login | EduEase`;
           const banner = document.getElementById('slug-school-banner');
           const logoEl = document.getElementById('slug-school-logo');
           const nameEl = document.getElementById('slug-school-name');
@@ -417,7 +418,7 @@
       });
 
       document.getElementById('fill-demo-btn')?.addEventListener('click', () => {
-        const dom = BOUND_SCHOOL?.email_domain || 'ghps-indiranagar.shikshalite.in';
+        const dom = BOUND_SCHOOL?.email_domain || 'ghps-indiranagar.eduease.in';
         document.getElementById('teacher-ident').value = `t-01@${dom}`;
         document.getElementById('teacher-pin').value = '1234';
       });
@@ -473,7 +474,7 @@
                     });
                     data.school_id = chosenSid;
                     data.school_slug = chosenSlug;
-                    localStorage.setItem('shikshalite_auth_session', JSON.stringify(data));
+                    localStorage.setItem('eduease_auth_session', JSON.stringify(data));
                   }
                 } catch (_) {}
                 window.location.href = buildSlugDest(data, target, chosenSlug);
@@ -526,7 +527,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.detail || `Sign-in failed (HTTP ${res.status})`);
 
-          localStorage.setItem('shikshalite_auth_session', JSON.stringify(data));
+          localStorage.setItem('eduease_auth_session', JSON.stringify(data));
           routeAfterLogin(data, target, okEl);
         } catch (ex) {
           errEl.textContent = ex.message || 'Could not reach the server.';

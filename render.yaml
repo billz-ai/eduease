@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: rabsen-shikshalite
+    name: rabsen-eduease
     runtime: python
     region: singapore
     plan: free
@@ -13,9 +13,11 @@ services:
       - key: COMPANY_NAME
         value: Rabsen
       - key: PRODUCT_NAME
-        value: ShikshaLite
+        value: EduEase
       - key: NEON_PROJECT_NAME
-        value: shikshalite
+        value: eduease
+      - key: PRODUCT_SUPPORT_EMAIL
+        value: support@eduease.in
       - key: USE_BOOTSTRAP_DASHBOARD
         value: "true"
       - key: DATABASE_URL

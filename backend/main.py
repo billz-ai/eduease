@@ -49,9 +49,9 @@ def _load_local_dotenv():
 _load_local_dotenv()
 
 COMPANY_NAME = (os.environ.get("COMPANY_NAME") or "Rabsen").strip()
-PRODUCT_NAME = (os.environ.get("PRODUCT_NAME") or "ShikshaLite").strip()
-NEON_PROJECT_NAME = (os.environ.get("NEON_PROJECT_NAME") or "shikshalite").strip()
-PRODUCT_SUPPORT_EMAIL = (os.environ.get("PRODUCT_SUPPORT_EMAIL") or "support@shikshalite.in").strip()
+PRODUCT_NAME = (os.environ.get("PRODUCT_NAME") or "EduEase").strip()
+NEON_PROJECT_NAME = (os.environ.get("NEON_PROJECT_NAME") or "eduease").strip()
+PRODUCT_SUPPORT_EMAIL = (os.environ.get("PRODUCT_SUPPORT_EMAIL") or "support@eduease.in").strip()
 
 app = FastAPI(title=f"{PRODUCT_NAME} by {COMPANY_NAME} API")
 
@@ -69,8 +69,8 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
 
 DB_CONFIG = {
-    "dbname": os.environ.get("DB_NAME", "shikshalite"),
-    "user": os.environ.get("DB_USER", "shiksha"),
+    "dbname": os.environ.get("DB_NAME", "eduease"),
+    "user": os.environ.get("DB_USER", "eduease"),
     "password": os.environ.get("DB_PASSWORD", "localpass"),
     "host": os.environ.get("DB_HOST", "localhost"),
     "port": os.environ.get("DB_PORT", "5432"),
@@ -354,9 +354,9 @@ def get_conn():
 # name, short name, UDISE, type, address, branch, domain_email
 BUILTIN_SCHOOLS = [
     ("Govt. Higher Primary School, Indiranagar", "Govt. Higher Primary School", "29200104502",
-     "GOVERNMENT", "Bengaluru North Block, Karnataka — 560038", "Indiranagar Branch", "office@ghps-indiranagar.shikshalite.in"),
+     "GOVERNMENT", "Bengaluru North Block, Karnataka — 560038", "Indiranagar Branch", "office@ghps-indiranagar.eduease.in"),
     ("Vidya Jyoti Low-Fee Private School", "Vidya Jyoti LFP School", "29200108814",
-     "LOW_FEE_PRIVATE", "KR Puram Cluster, Bengaluru, Karnataka — 560036", "KR Puram Branch", "office@vidyajyoti.shikshalite.in"),
+     "LOW_FEE_PRIVATE", "KR Puram Cluster, Bengaluru, Karnataka — 560036", "KR Puram Branch", "office@vidyajyoti.eduease.in"),
 ]
 DEFAULT_UDISE = BUILTIN_SCHOOLS[0][2]
 
@@ -888,7 +888,7 @@ def build_event_reminder_message(school_name: str, ev: dict) -> str:
         f"🏫 {scope}\n"
         f"📅 Date: {ev.get('event_date', '')}{time_part}"
         f"{venue_part}{desc_part}\n"
-        f"— Sent via ShikshaLite Calendar"
+        f"— Sent via EduEase Calendar"
     )
 
 
@@ -2183,7 +2183,7 @@ def extract_school_domain(domain_email: Optional[str], slug: str = "", short_nam
     elif raw and "." in raw and " " not in raw:
         return raw.lstrip("@")
     fallback_slug = (slug or make_school_slug(short_name, udise) or "school").strip("-")
-    return f"{fallback_slug}.shikshalite.in"
+    return f"{fallback_slug}.eduease.in"
 
 
 def normalize_domain_email(raw_domain_email: Optional[str], slug: str = "", short_name: str = "", udise: str = "") -> str:
@@ -2750,13 +2750,13 @@ def sync_all_school_auth_users(cur, school_id: int):
 
 def seed_default_auth_accounts(cur):
     """Ensure Main Admin and all School Management, Teacher, and Student login accounts are synced in auth_users."""
-    cur.execute("SELECT id, username, email, mobile FROM auth_users WHERE role = 'admin' LIMIT 1;")
+    cur.execute("SELECT id, identifier, username, email, mobile, display_name FROM auth_users WHERE role = 'admin' LIMIT 1;")
     adm = cur.fetchone()
     if not adm:
         cur.execute(
             """
             INSERT INTO auth_users (role, school_id, identifier, username, email, mobile, display_name, password_hash, security_pin, is_active)
-            VALUES ('admin', NULL, 'admin@shikshalite.in', 'admin', 'admin@shikshalite.in', '9845000001', 'ShikshaLite Main Admin', %s, '2026', TRUE)
+            VALUES ('admin', NULL, 'admin@eduease.in', 'admin', 'admin@eduease.in', '9845000001', 'EduEase Main Admin', %s, '2026', TRUE)
             ON CONFLICT (role, COALESCE(school_id, 0), LOWER(identifier)) DO NOTHING;
             """,
             (hash_password("Admin@123"),),
@@ -2765,8 +2765,15 @@ def seed_default_auth_accounts(cur):
         sets = []
         if not (adm.get("username") or "").strip():
             sets.append("username = 'admin'")
-        if not (adm.get("email") or "").strip():
-            sets.append("email = 'admin@shikshalite.in'")
+        cur_ident = (adm.get("identifier") or "").strip().lower()
+        cur_email = (adm.get("email") or "").strip().lower()
+        cur_dname = (adm.get("display_name") or "").strip()
+        if cur_ident == "admin@shikshalite.in":
+            sets.append("identifier = 'admin@eduease.in'")
+        if not cur_email or cur_email == "admin@shikshalite.in":
+            sets.append("email = 'admin@eduease.in'")
+        if not cur_dname or cur_dname == "ShikshaLite Main Admin":
+            sets.append("display_name = 'EduEase Main Admin'")
         if not (adm.get("mobile") or "").strip():
             sets.append("mobile = '9845000001'")
         if sets:
@@ -2888,8 +2895,8 @@ def _run_init_db_once(cur):
                         Json(DEFAULT_SCHOOL_FEATURE_ACCESS),
                     ),
                 )
-        cur.execute("UPDATE schools SET branch = 'Indiranagar Branch', domain_email = 'office@ghps-indiranagar.shikshalite.in' WHERE udise = '29200104502' AND (domain_email IS NULL OR TRIM(domain_email) = '');")
-        cur.execute("UPDATE schools SET branch = 'KR Puram Branch', domain_email = 'office@vidyajyoti.shikshalite.in' WHERE udise = '29200108814' AND (domain_email IS NULL OR TRIM(domain_email) = '');")
+        cur.execute("UPDATE schools SET branch = 'Indiranagar Branch', domain_email = 'office@ghps-indiranagar.eduease.in' WHERE udise = '29200104502' AND (domain_email IS NULL OR TRIM(domain_email) = '');")
+        cur.execute("UPDATE schools SET branch = 'KR Puram Branch', domain_email = 'office@vidyajyoti.eduease.in' WHERE udise = '29200108814' AND (domain_email IS NULL OR TRIM(domain_email) = '');")
         cur.execute("SELECT id, slug, short_name, name, school_type, udise, domain_email, branch, primary_color, welcome_message, login_urls FROM schools ORDER BY id ASC;")
         seen_slugs = set()
         for sc_row in cur.fetchall():
@@ -5176,6 +5183,7 @@ def _resolve_admin_portal_path() -> Optional[str]:
 def _resolve_prototype_path() -> Optional[str]:
     proto_dir = os.path.join(PROJECT_ROOT, "prototype")
     candidates = [
+        os.path.join(proto_dir, "eduease_offline_first_teacher_assessment_admin_dashboard.html"),
         os.path.join(proto_dir, "shikshalite_offline_first_teacher_assessment_admin_dashboard.html"),
         os.path.join(proto_dir, "shikshalite_offline_first_teacher_assessment_admin_dashboard-v33.html"),
         os.path.join(proto_dir, "shikshalite_offline_first_teacher_assessment_admin_dashboard-v32.html"),
@@ -5219,6 +5227,14 @@ def _html_file_response(path: str) -> FileResponse:
     headers = dict(NO_CACHE_HEADERS)
     headers["X-Served-File"] = os.path.relpath(path, PROJECT_ROOT)
     return FileResponse(path, media_type="text/html; charset=utf-8", headers=headers)
+
+
+@app.get("/favicon.ico")
+def serve_favicon():
+    svg_path = os.path.join(BACKEND_DIR, "static", "eduease-monogram.svg")
+    if os.path.isfile(svg_path):
+        return FileResponse(svg_path, media_type="image/svg+xml")
+    raise HTTPException(status_code=404, detail="Favicon not found")
 
 
 @app.get("/")
@@ -5621,7 +5637,7 @@ def role_based_login(payload: AuthLoginRequest):
                 "authenticated": True,
                 "token": token,
                 "role": "admin",
-                "display_name": user["display_name"] or "ShikshaLite Main Admin",
+                "display_name": user["display_name"] or "EduEase Main Admin",
                 "school_id": def_sc["id"] if def_sc else None,
                 "school_slug": def_slug,
                 "school_name": f"{COMPANY_NAME} • {PRODUCT_NAME} Control",
@@ -7731,7 +7747,7 @@ def download_students_import_template(school_id: Optional[int] = None):
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": "attachment; filename=shikshalite_students_import_template.csv"},
+        headers={"Content-Disposition": "attachment; filename=eduease_students_import_template.csv"},
     )
 
 
@@ -10847,7 +10863,7 @@ def issue_certificate(payload: CertificateCreate, session: dict = Depends(requir
         cur.execute("SELECT COUNT(*) AS cnt FROM certificates WHERE school_id = %s;", (sid,))
         seq = (cur.fetchone()["cnt"] or 0) + 1
         code_map = {"TC": "TC", "BONAFIDE": "BF", "STUDY": "SC", "FEE_CLEARANCE": "FC"}
-        serial_no = f"SL-{code_map[cert_type]}-{yr}-{seq:04d}-{stu['id']}"
+        serial_no = f"EE-{code_map[cert_type]}-{yr}-{seq:04d}-{stu['id']}"
 
         address_parts = [stu.get("address_line1"), stu.get("address_line2"), stu.get("city"), stu.get("state")]
         addr = ", ".join([p for p in address_parts if p])
@@ -11738,7 +11754,7 @@ def download_teachers_import_template():
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": "attachment; filename=shikshalite_teachers_import_template.csv"},
+        headers={"Content-Disposition": "attachment; filename=eduease_teachers_import_template.csv"},
     )
 
 
@@ -15505,7 +15521,7 @@ def export_activity_logs_csv(
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=shikshalite_log_status.csv"},
+        headers={"Content-Disposition": "attachment; filename=eduease_log_status.csv"},
     )
 
 
@@ -16801,14 +16817,14 @@ def create_support_ticket(
         )
         ed_level, _ = _get_school_leave_context(cur, sid) if sid is not None else ("K10_SCHOOL", {})
 
-        # Generate collision-free ticket code e.g. SL-2026-4821
+        # Generate collision-free ticket code e.g. EE-2026-4821
         now_y = datetime.now().year
-        ticket_code = f"SL-{now_y}-{secrets.randbelow(9000) + 1000}"
+        ticket_code = f"EE-{now_y}-{secrets.randbelow(9000) + 1000}"
         for _ in range(8):
             cur.execute("SELECT 1 FROM support_tickets WHERE ticket_code = %s LIMIT 1;", (ticket_code,))
             if not cur.fetchone():
                 break
-            ticket_code = f"SL-{now_y}-{secrets.randbelow(90000) + 10000}"
+            ticket_code = f"EE-{now_y}-{secrets.randbelow(90000) + 10000}"
 
         cur.execute(
             """

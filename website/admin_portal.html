@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rabsen • ShikshaLite — Main Admin Team Control Center</title>
+  <title>Rabsen • EduEase — Main Admin Team Control Center</title>
+  <link rel="icon" type="image/svg+xml" href="/static/eduease-monogram.svg" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -106,9 +107,9 @@
 
   <!-- Auth Guard Loading Overlay (Prevents unauthorized flash) -->
   <div id="auth-guard-screen" class="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center">
-    <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-400 flex items-center justify-center text-white font-extrabold text-lg shadow-lg mb-4">SL</div>
+    <div class="w-14 h-14 p-1.5 rounded-2xl bg-gradient-to-br from-indigo-600 via-teal-600 to-emerald-500 flex items-center justify-center text-white shadow-lg mb-4"><svg class="ee-monogram-svg" viewBox="0 0 64 64" width="100%" height="100%" aria-label="EE" role="img"><path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="currentColor"/><path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="currentColor"/><circle cx="51.5" cy="13.5" r="3.2" fill="#fde047"/></svg></div>
     <div class="text-base font-bold tracking-tight">Verifying Main Admin Session…</div>
-    <div id="auth-guard-sub" class="text-xs text-slate-400 mt-1">Checking authorization with ShikshaLite backend</div>
+    <div id="auth-guard-sub" class="text-xs text-slate-400 mt-1">Checking authorization with EduEase backend</div>
   </div>
 
   <div id="admin-app-shell" class="hidden min-h-screen flex flex-col">
@@ -117,10 +118,10 @@
       <div class="sl-top-accent"></div>
       <div class="w-full px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-emerald-500 flex items-center justify-center text-white font-extrabold text-sm shadow-sm shrink-0">SL</div>
+          <div class="w-9 h-9 p-1 rounded-xl bg-gradient-to-br from-indigo-600 via-teal-600 to-emerald-500 flex items-center justify-center text-white shadow-sm shrink-0"><svg class="ee-monogram-svg" viewBox="0 0 64 64" width="100%" height="100%" aria-label="EE" role="img"><path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="currentColor"/><path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="currentColor"/><circle cx="51.5" cy="13.5" r="3.2" fill="#fde047"/></svg></div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <span class="font-extrabold text-[15px] sm:text-base tracking-tight text-slate-900 truncate">ShikshaLite</span>
+              <span class="font-extrabold text-[15px] sm:text-base tracking-tight text-slate-900 truncate">EduEase</span>
               <span class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">Control Center</span>
             </div>
             <div class="text-[11.5px] text-slate-500 font-medium truncate">Rabsen • Multi-School Provisioning &amp; Governance</div>
@@ -303,7 +304,7 @@
         selectedSchoolId: null,
         searchQuery: '',
         realtimeConnected: false,
-        reactAppUrl: normalizeAppUrl(localStorage.getItem('shikshalite_admin_app_url') || DEFAULT_REACT_APP_URL),
+        reactAppUrl: normalizeAppUrl(localStorage.getItem('eduease_admin_app_url') || localStorage.getItem('shikshalite_admin_app_url') || DEFAULT_REACT_APP_URL),
         detectedAppUrl: '',
         reactAppReachable: null, // true | false | null
         mgmtMembers: [],
@@ -326,7 +327,7 @@
         scheduleDirty: false,
         adminSupportTickets: [],
         adminSupportSummary: {},
-        adminSupportEmail: 'support@shikshalite.in',
+        adminSupportEmail: 'support@eduease.in',
         admSupSchool: 'all',
         admSupType: 'ALL',
         admSupStatus: 'ALL',
@@ -348,7 +349,7 @@
 
       function broadcastClassroomSync(detail = {}) {
         try {
-          const ch = new BroadcastChannel('shikshalite_sync');
+          const ch = new BroadcastChannel('eduease_sync');
           ch.postMessage({ type: 'CLASSROOM_SYNC', ts: Date.now(), ...detail });
           ch.close();
         } catch (_) {}
@@ -435,7 +436,7 @@
         let tok = activeAdminSession?.token || '';
         if (!tok) {
           try {
-            const raw = localStorage.getItem('shikshalite_auth_session');
+            const raw = localStorage.getItem('eduease_auth_session') || localStorage.getItem('shikshalite_auth_session');
             tok = (raw && JSON.parse(raw)?.token) || '';
           } catch (_) {}
         }
@@ -532,7 +533,7 @@
           if (found !== configured && inputEl && document.activeElement !== inputEl) {
             state.reactAppUrl = found;
             inputEl.value = found;
-            localStorage.setItem('shikshalite_admin_app_url', found);
+            localStorage.setItem('eduease_admin_app_url', found);
           }
           if (dot) {
             dot.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-bold bg-emerald-100 text-emerald-800 cursor-pointer';
@@ -560,7 +561,7 @@
           <div class="p-5 space-y-4 text-xs sm:text-sm text-slate-700">
             <p>Start the Vite frontend server in a second terminal so <strong>${escapeHtml(sc.short_name)}</strong> can open in the React Web App:</p>
             <div class="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-xs space-y-1">
-              <div>cd E:\shikshalite\frontend</div>
+              <div>cd E:\eduease\frontend</div>
               <div>npm run dev -- --host</div>
             </div>
             <p class="text-xs text-slate-500">Or run <code class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-slate-800">npm run build</code> once inside <code>frontend</code> so FastAPI serves it automatically at <code>/app</code> on port 8000.</p>
@@ -1670,7 +1671,7 @@
           const data = await apiFetch('/support/tickets?' + p.toString());
           state.adminSupportTickets = Array.isArray(data.tickets) ? data.tickets : [];
           state.adminSupportSummary = data.summary || {};
-          state.adminSupportEmail = data.support_email || 'support@shikshalite.in';
+          state.adminSupportEmail = data.support_email || 'support@eduease.in';
           if (!state.adminSupportTickets.some((t) => String(t.id) === String(state.selectedSupportTicketId))) {
             state.selectedSupportTicketId = state.adminSupportTickets[0]?.id || null;
           }
@@ -2092,7 +2093,7 @@
               <div class="bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl border border-slate-800 p-4 shadow-xs">
                 <div class="text-[11px] font-bold uppercase text-emerald-300">Parent Startup / Neon Org</div>
                 <div class="text-lg font-extrabold mt-1">${escapeHtml(ov?.company_name || 'Rabsen')}</div>
-                <div class="text-xs text-slate-300 mt-0.5">Product: ${escapeHtml(ov?.product_name || 'ShikshaLite')} (${escapeHtml(ov?.neon_project || 'shikshalite')})</div>
+                <div class="text-xs text-slate-300 mt-0.5">Product: ${escapeHtml(ov?.product_name || 'EduEase')} (${escapeHtml(ov?.neon_project || 'eduease')})</div>
               </div>
               <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
                 <div class="text-xs font-bold uppercase text-slate-500">${escapeHtml(ov?.database_provider || 'Database Instance')}</div>
@@ -2330,9 +2331,9 @@
       function renderAdminDetailsTab() {
         const adm = state.adminDetails || {
           username: 'admin',
-          email: 'admin@shikshalite.in',
+          email: 'admin@eduease.in',
           mobile: '9845000001',
-          display_name: 'ShikshaLite Main Admin',
+          display_name: 'EduEase Main Admin',
           security_pin: '2026',
           last_login_at: '',
         };
@@ -2349,7 +2350,7 @@
                 <div class="flex items-center gap-3">
                   <div class="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center text-lg"><i class="bi bi-shield-check"></i></div>
                   <div>
-                    <div class="font-extrabold text-base text-slate-900">${escapeHtml(adm.display_name || 'ShikshaLite Main Admin')}</div>
+                    <div class="font-extrabold text-base text-slate-900">${escapeHtml(adm.display_name || 'EduEase Main Admin')}</div>
                     <div class="text-xs text-slate-500">
                       Last Sign-In: <span class="font-mono font-semibold text-slate-700">${escapeHtml(adm.last_login_at || 'Active Session')}</span>
                     </div>
@@ -2366,7 +2367,7 @@
                   <input id="ad-mobile" type="tel" inputmode="numeric" maxlength="15" value="${escapeHtml(adm.mobile || '')}" placeholder="e.g. 9845000001" class="${inp} font-mono" />
                 </label>
                 <label class="block text-xs font-bold text-slate-700 sm:col-span-2">Registered Email Address *
-                  <input id="ad-email" type="email" required maxlength="160" value="${escapeHtml(adm.email || '')}" placeholder="admin@shikshalite.in" class="${inp} font-mono" />
+                  <input id="ad-email" type="email" required maxlength="160" value="${escapeHtml(adm.email || '')}" placeholder="admin@eduease.in" class="${inp} font-mono" />
                 </label>
                 <label class="block text-xs font-bold text-slate-700">Display Name
                   <input id="ad-display" maxlength="160" value="${escapeHtml(adm.display_name || '')}" class="${inp}" />
@@ -3044,7 +3045,7 @@
             const csv = [hdr.map(esc).join(','), ...list.map((l) => [l.id, l.school_name, l.applicant_role, l.applicant_name, l.grade, l.leave_type, l.start_date, l.end_date, l.total_days, l.status, l.approval_stage, l.reason, l.final_reviewer_name].map(esc).join(','))].join('\n');
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = `shikshalite_leaves_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
+            const a = document.createElement('a'); a.href = url; a.download = `eduease_leaves_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
           });
         } else if (state.activeTab === 'log_status') {
           main.innerHTML = renderAdminLogStatusTab();
@@ -3065,7 +3066,7 @@
             const csv = [hdr.map(esc).join(','), ...logs.map((l) => [l.id, l.logged_date, l.logged_time, l.school_name, String(l.actor_role || '').toUpperCase(), l.actor_name, l.action_type, l.module, l.grade, l.description].map(esc).join(','))].join('\n');
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = `shikshalite_log_status_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
+            const a = document.createElement('a'); a.href = url; a.download = `eduease_log_status_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
           });
         } else {
           main.innerHTML = renderDatabaseTab();
@@ -3085,7 +3086,7 @@
           state.reactAppUrl = normalizeAppUrl(val);
           state.detectedAppUrl = '';
           state.reactAppReachable = null;
-          localStorage.setItem('shikshalite_admin_app_url', state.reactAppUrl);
+          localStorage.setItem('eduease_admin_app_url', state.reactAppUrl);
           if (doProbe) await probeReactAppUrl();
           renderAll();
         };
@@ -3094,7 +3095,7 @@
           state.reactAppUrl = normalizeAppUrl(e.target.value);
           state.detectedAppUrl = '';
           state.reactAppReachable = null;
-          localStorage.setItem('shikshalite_admin_app_url', state.reactAppUrl);
+          localStorage.setItem('eduease_admin_app_url', state.reactAppUrl);
         });
       }
       document.getElementById('react-app-status-dot')?.addEventListener('click', (e) => {
@@ -3114,7 +3115,7 @@
           return urlTok;
         }
         try {
-          const raw = localStorage.getItem('shikshalite_auth_session');
+          const raw = localStorage.getItem('eduease_auth_session') || localStorage.getItem('shikshalite_auth_session');
           if (!raw) return '';
           const parsed = JSON.parse(raw);
           return (parsed && parsed.token) ? String(parsed.token) : '';
@@ -3135,7 +3136,7 @@
             headers: { Authorization: `Bearer ${token}` },
           });
           if (!res.ok) {
-            localStorage.removeItem('shikshalite_auth_session');
+            localStorage.removeItem('eduease_auth_session'); localStorage.removeItem('shikshalite_auth_session');
             window.location.replace(ADMIN_LOGIN_URL);
             return;
           }
@@ -3145,7 +3146,7 @@
             return;
           }
           activeAdminSession = session;
-          localStorage.setItem('shikshalite_auth_session', JSON.stringify(session));
+          localStorage.setItem('eduease_auth_session', JSON.stringify(session));
           const nameEl = document.getElementById('admin-user-name');
           if (nameEl) nameEl.textContent = session.display_name || 'Main Admin';
           const gScreen = document.getElementById('auth-guard-screen');
@@ -3172,7 +3173,7 @@
             });
           } catch (_) {}
         }
-        localStorage.removeItem('shikshalite_auth_session');
+        localStorage.removeItem('eduease_auth_session'); localStorage.removeItem('shikshalite_auth_session');
         window.location.replace(ADMIN_LOGIN_URL);
       });
 
@@ -3240,7 +3241,7 @@
       }
 
       try {
-        const adminSyncCh = new BroadcastChannel('shikshalite_sync');
+        const adminSyncCh = new BroadcastChannel('eduease_sync');
         adminSyncCh.onmessage = () => handleAdminRealtimeSync('broadcast');
       } catch (_) {}
       window.addEventListener('focus', () => {

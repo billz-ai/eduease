@@ -1,4 +1,4 @@
-/* ShikshaLite Zero-Build Bootstrap 5.3.9 Executive & Role-Distinctive Theme */
+/* EduEase by Rabsen — Zero-Build Bootstrap 5.3.9 Executive & Role-Distinctive Theme */
 :root {
   --sl-brand: #4f46e5;
   --sl-brand-2: #6366f1;
@@ -1006,4 +1006,11 @@ body {
     bottom: calc(74px + env(safe-area-inset-bottom, 0px));
     margin-top: 0;
   }
+}
+
+/* EduEase EE Monogram SVG sizing */
+.ee-monogram-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

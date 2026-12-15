@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="EduEase by Rabsen EE Monogram">
+  <defs>
+    <linearGradient id="eeBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="eeShine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#eeBg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.5"/>
+  <path d="M18 3h28a15 15 0 0 1 15 15v8C48 33 16 33 3 26v-8A15 15 0 0 1 18 3z" fill="url(#eeShine)"/>
+  <!-- Left E -->
+  <path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="#ffffff"/>
+  <!-- Right E -->
+  <path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="#ffffff"/>
+  <!-- Accent spark -->
+  <circle cx="51.5" cy="13.5" r="2.6" fill="#fde047"/>
+</svg>

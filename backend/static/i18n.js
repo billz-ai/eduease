@@ -1,8 +1,9 @@
-/* ShikshaLite Zero-Build Full Localization Engine (EN / हिन्दी / ಕನ್ನಡ + Localized Numerals) */
+/* EduEase by Rabsen — Zero-Build Full Localization Engine (EN / हिन्दी / ಕನ್ನಡ + Localized Numerals) */
 (function (global) {
   'use strict';
 
-  const STORAGE_KEY = 'shikshalite_lang';
+  const STORAGE_KEY = 'eduease_lang';
+  const LEGACY_STORAGE_KEY = 'shikshalite_lang';
   const DIGITS = {
     hi: ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'],
     kn: ['೦', '೧', '೨', '೩', '೪', '೫', '೬', '೭', '೮', '೯'],
@@ -13,7 +14,7 @@
   "Central Infrastructure & Multi-School Provisioning": "केंद्रीय अवसंरचना एवं बहु-विद्यालय प्रबंधन",
   "Main Admin Team Only": "केवल मुख्य व्यवस्थापक टीम के लिए",
   "System Control Access": "सिस्टम नियंत्रण प्रवेश",
-  "Restricted portal for the ShikshaLite core administration team. Provision schools, manage tenant isolation, and govern platform-wide access grants.": "शिक्षालाइट की मुख्य प्रशासनिक टीम के लिए प्रतिबंधित पोर्टल। विद्यालय जोड़ें, डेटा पृथक्करण प्रबंधित करें और पूरे प्लेटफ़ॉर्म की अनुमतियाँ नियंत्रित करें।",
+  "Restricted portal for the EduEase core administration team. Provision schools, manage tenant isolation, and govern platform-wide access grants.": "एडुईज़ की मुख्य प्रशासनिक टीम के लिए प्रतिबंधित पोर्टल। विद्यालय जोड़ें, डेटा पृथक्करण प्रबंधित करें और पूरे प्लेटफ़ॉर्म की अनुमतियाँ नियंत्रित करें।",
   "All admin sign-ins create 7-day revocable tokens in": "सभी व्यवस्थापक लॉगिन ७-दिवसीय निरस्त करने योग्य टोकन बनाते हैं:",
   "Never share master credentials with school staff.": "मास्टर क्रेडेंशियल कभी भी विद्यालय स्टाफ़ के साथ साझा न करें।",
   "Authenticate Operator": "ऑपरेटर प्रमाणित करें",
@@ -28,7 +29,7 @@
   "Web App": "वेब ऐप",
   "Verify & Enter Main Admin Portal": "सत्यापित करें और मुख्य व्यवस्थापक पोर्टल खोलें",
   "Switch Login Portal": "लॉगिन पोर्टल बदलें",
-  "ShikshaLite Main Admin Console": "शिक्षालाइट मुख्य व्यवस्थापक कंसोल",
+  "EduEase Main Admin Console": "एडुईज़ मुख्य व्यवस्थापक कंसोल",
   "Local Default:": "स्थानीय डिफ़ॉल्ट:",
   "Checking PostgreSQL…": "पोस्टग्रेएसक्यूएल जाँचा जा रहा है…",
   "PG ONLINE": "पीजी ऑनलाइन",
@@ -84,7 +85,7 @@
   "Password / Classroom PIN": "पासवर्ड / कक्षा पिन",
   "Default starter PIN:": "डिफ़ॉल्ट शुरुआती पिन:",
   "Open Classroom Dashboard →": "कक्षा डैशबोर्ड खोलें →",
-  "Works offline inside classrooms • ShikshaLite Teacher Portal": "कक्षाओं में ऑफ़लाइन भी काम करता है • शिक्षालाइट शिक्षक पोर्टल",
+  "Works offline inside classrooms • EduEase Teacher Portal": "कक्षाओं में ऑफ़लाइन भी काम करता है • एडुईज़ शिक्षक पोर्टल",
   "Teacher Password Reset": "शिक्षक पासवर्ड रीसेट",
   "Enter your Teacher Username (with school domain) and Password.": "अपना शिक्षक यूज़रनेम (विद्यालय डोमेन सहित) और पासवर्ड दर्ज करें।",
   "Student & Parent Portal": "छात्र एवं अभिभावक पोर्टल",
@@ -96,7 +97,7 @@
   "Password (or DOB DDMMYYYY)": "पासवर्ड (या जन्म तिथि DDMMYYYY)",
   "View My Student Portal →": "मेरा छात्र पोर्टल देखें →",
   "After exams, you can also share confidential teacher feedback directly with School Management.": "परीक्षा के बाद आप सीधे विद्यालय प्रबंधन को गोपनीय शिक्षक प्रतिक्रिया भी भेज सकते हैं।",
-  "DPDP Act 2023 Compliant • Zero Ads • ShikshaLite Student Portal": "डीपीडीपी अधिनियम २०२३ अनुपालित • विज्ञापन-मुक्त • शिक्षालाइट छात्र पोर्टल",
+  "DPDP Act 2023 Compliant • Zero Ads • EduEase Student Portal": "डीपीडीपी अधिनियम २०२३ अनुपालित • विज्ञापन-मुक्त • एडुईज़ छात्र पोर्टल",
   "Student Password Reset": "छात्र पासवर्ड रीसेट",
   "Reset using your Parent or Guardian's registered Mobile Number or Email Address": "अपने माता-पिता या अभिभावक के पंजीकृत मोबाइल नंबर या ईमेल पते से रीसेट करें",
   "Parent / Guardian Mobile Number or Email Address": "माता-पिता / अभिभावक का मोबाइल नंबर या ईमेल पता",
@@ -110,7 +111,7 @@
   "Could not reset password.": "पासवर्ड रीसेट नहीं हो सका।",
   "Verified account:": "सत्यापित खाता:",
   "Verification Code (local):": "सत्यापन कोड (स्थानीय):",
-  "Verifying ShikshaLite Session…": "शिक्षालाइट सत्र सत्यापित किया जा रहा है…",
+  "Verifying EduEase Session…": "एडुईज़ सत्र सत्यापित किया जा रहा है…",
   "Connecting to your school workspace": "आपके विद्यालय कार्यक्षेत्र से जुड़ रहा है",
   "Go to Login": "लॉगिन पर जाएँ",
   "Management Console": "प्रबंधन कंसोल",
@@ -127,7 +128,7 @@
   "Main Admin Portal": "मुख्य व्यवस्थापक पोर्टल",
   "Open Legacy Prototype": "पुराना प्रोटोटाइप खोलें",
   "Sign Out": "लॉग आउट",
-  "ShikshaLite Modules": "शिक्षालाइट मॉड्यूल",
+  "EduEase Modules": "एडुईज़ मॉड्यूल",
   "Command Center": "कमांड सेंटर",
   "People & Directory": "सदस्य एवं निर्देशिका",
   "Academics & Daily": "शिक्षा एवं दैनिक कार्य",
@@ -347,7 +348,7 @@
   "Active Schools:": "सक्रिय विद्यालय:",
   "Tenant Isolation & Audits": "डेटा पृथक्करण एवं ऑडिट",
   "Encrypted sessions & full activity audit trails": "एन्क्रिप्टेड सत्र और संपूर्ण गतिविधि ऑडिट रिकॉर्ड",
-  "Restricted to authorized ShikshaLite administrators.": "केवल अधिकृत शिक्षालाइट व्यवस्थापकों के लिए।",
+  "Restricted to authorized EduEase administrators.": "केवल अधिकृत एडुईज़ व्यवस्थापकों के लिए।",
   "Admin Sign In": "व्यवस्थापक लॉगिन",
   "Enter your administrator credentials to continue": "जारी रखने के लिए अपना व्यवस्थापक विवरण दर्ज करें",
   "Username, Email, or Mobile": "यूज़रनेम, ईमेल या मोबाइल",
@@ -467,7 +468,7 @@
   "Central Infrastructure & Multi-School Provisioning": "ಕೇಂದ್ರೀಯ ಮೂಲಸೌಕರ್ಯ ಮತ್ತು ಬಹು-ಶಾಲಾ ನಿರ್ವಹಣೆ",
   "Main Admin Team Only": "ಮುಖ್ಯ ಆಡಳಿತ ತಂಡಕ್ಕೆ ಮಾತ್ರ",
   "System Control Access": "ವ್ಯವಸ್ಥೆ ನಿಯಂತ್ರಣ ಪ್ರವೇಶ",
-  "Restricted portal for the ShikshaLite core administration team. Provision schools, manage tenant isolation, and govern platform-wide access grants.": "ಶಿಕ್ಷಾಲೈಟ್ ಮುಖ್ಯ ಆಡಳಿತ ತಂಡಕ್ಕೆ ಸೀಮಿತವಾದ ಪೋರ್ಟಲ್. ಶಾಲೆಗಳನ್ನು ಸೇರಿಸಿ, ಡೇಟಾ ಪ್ರತ್ಯೇಕತೆಯನ್ನು ನಿರ್ವಹಿಸಿ ಮತ್ತು ವೇದಿಕೆಯ ಅನುಮತಿಗಳನ್ನು ನಿಯಂತ್ರಿಸಿ.",
+  "Restricted portal for the EduEase core administration team. Provision schools, manage tenant isolation, and govern platform-wide access grants.": "ಎಡುಈಸ್ ಮುಖ್ಯ ಆಡಳಿತ ತಂಡಕ್ಕೆ ಸೀಮಿತವಾದ ಪೋರ್ಟಲ್. ಶಾಲೆಗಳನ್ನು ಸೇರಿಸಿ, ಡೇಟಾ ಪ್ರತ್ಯೇಕತೆಯನ್ನು ನಿರ್ವಹಿಸಿ ಮತ್ತು ವೇದಿಕೆಯ ಅನುಮತಿಗಳನ್ನು ನಿಯಂತ್ರಿಸಿ.",
   "All admin sign-ins create 7-day revocable tokens in": "ಎಲ್ಲಾ ಆಡ್ಮಿನ್ ಲಾಗಿನ್‌ಗಳು ೭-ದಿನಗಳ ರದ್ದುಪಡಿಸಬಹುದಾದ ಟೋಕನ್‌ಗಳನ್ನು ರಚಿಸುತ್ತವೆ:",
   "Never share master credentials with school staff.": "ಮಾಸ್ಟರ್ ಲಾಗಿನ್ ವಿವರಗಳನ್ನು ಶಾಲಾ ಸಿಬ್ಬಂದಿಯೊಂದಿಗೆ ಎಂದಿಗೂ ಹಂಚಿಕೊಳ್ಳಬೇಡಿ.",
   "Authenticate Operator": "ನಿರ್ವಾಹಕರ ದೃಢೀಕರಣ",
@@ -482,7 +483,7 @@
   "Web App": "ವೆಬ್ ಆ್ಯಪ್",
   "Verify & Enter Main Admin Portal": "ದೃಢೀಕರಿಸಿ ಮತ್ತು ಮುಖ್ಯ ಆಡ್ಮಿನ್ ಪೋರ್ಟಲ್ ಪ್ರವೇಶಿಸಿ",
   "Switch Login Portal": "ಲಾಗಿನ್ ಪೋರ್ಟಲ್ ಬದಲಾಯಿಸಿ",
-  "ShikshaLite Main Admin Console": "ಶಿಕ್ಷಾಲೈಟ್ ಮುಖ್ಯ ಆಡ್ಮಿನ್ ಕನ್ಸೋಲ್",
+  "EduEase Main Admin Console": "ಎಡುಈಸ್ ಮುಖ್ಯ ಆಡ್ಮಿನ್ ಕನ್ಸೋಲ್",
   "Local Default:": "ಸ್ಥಳೀಯ ಡೀಫಾಲ್ಟ್:",
   "Checking PostgreSQL…": "ಪೋಸ್ಟ್‌ಗ್ರೆಎಸ್‌ಕ್ಯೂಎಲ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
   "PG ONLINE": "ಪಿಜಿ ಆನ್‌ಲೈನ್",
@@ -538,7 +539,7 @@
   "Password / Classroom PIN": "ಪಾಸ್‌ವರ್ಡ್ / ತರಗತಿ ಪಿನ್",
   "Default starter PIN:": "ಡೀಫಾಲ್ಟ್ ಆರಂಭಿಕ ಪಿನ್:",
   "Open Classroom Dashboard →": "ತರಗತಿ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ →",
-  "Works offline inside classrooms • ShikshaLite Teacher Portal": "ತರಗತಿಗಳಲ್ಲಿ ಆಫ್‌ಲೈನ್‌ನಲ್ಲೂ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತದೆ • ಶಿಕ್ಷಾಲೈಟ್ ಶಿಕ್ಷಕರ ಪೋರ್ಟಲ್",
+  "Works offline inside classrooms • EduEase Teacher Portal": "ತರಗತಿಗಳಲ್ಲಿ ಆಫ್‌ಲೈನ್‌ನಲ್ಲೂ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತದೆ • ಎಡುಈಸ್ ಶಿಕ್ಷಕರ ಪೋರ್ಟಲ್",
   "Teacher Password Reset": "ಶಿಕ್ಷಕರ ಪಾಸ್‌ವರ್ಡ್ ಮರುಹೊಂದಿಕೆ",
   "Enter your Teacher Username (with school domain) and Password.": "ನಿಮ್ಮ ಶಿಕ್ಷಕರ ಯೂಸರ್‌ನೇಮ್ (ಶಾಲಾ ಡೊಮೇನ್ ಸಹಿತ) ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ.",
   "Student & Parent Portal": "ವಿದ್ಯಾರ್ಥಿ ಮತ್ತು ಪೋಷಕರ ಪೋರ್ಟಲ್",
@@ -550,7 +551,7 @@
   "Password (or DOB DDMMYYYY)": "ಪಾಸ್‌ವರ್ಡ್ (ಅಥವಾ ಜನ್ಮ ದಿನಾಂಕ DDMMYYYY)",
   "View My Student Portal →": "ನನ್ನ ವಿದ್ಯಾರ್ಥಿ ಪೋರ್ಟಲ್ ನೋಡಿ →",
   "After exams, you can also share confidential teacher feedback directly with School Management.": "ಪರೀಕ್ಷೆಯ ನಂತರ ನೀವು ಶಾಲಾ ಆಡಳಿತ ಮಂಡಳಿಗೆ ಗೌಪ್ಯ ಶಿಕ್ಷಕರ ಪ್ರತಿಕ್ರಿಯೆಯನ್ನು ನೇರವಾಗಿ ಹಂಚಿಕೊಳ್ಳಬಹುದು.",
-  "DPDP Act 2023 Compliant • Zero Ads • ShikshaLite Student Portal": "ಡಿಪಿಡಿಪಿ ಕಾಯ್ದೆ ೨೦೨೩ ಅನುಸರಣೆ • ಜಾಹೀರಾತು-ರಹಿತ • ಶಿಕ್ಷಾಲೈಟ್ ವಿದ್ಯಾರ್ಥಿ ಪೋರ್ಟಲ್",
+  "DPDP Act 2023 Compliant • Zero Ads • EduEase Student Portal": "ಡಿಪಿಡಿಪಿ ಕಾಯ್ದೆ ೨೦೨೩ ಅನುಸರಣೆ • ಜಾಹೀರಾತು-ರಹಿತ • ಎಡುಈಸ್ ವಿದ್ಯಾರ್ಥಿ ಪೋರ್ಟಲ್",
   "Student Password Reset": "ವಿದ್ಯಾರ್ಥಿ ಪಾಸ್‌ವರ್ಡ್ ಮರುಹೊಂದಿಕೆ",
   "Reset using your Parent or Guardian's registered Mobile Number or Email Address": "ನಿಮ್ಮ ಪೋಷಕರು ಅಥವಾ ರಕ್ಷಕರ ನೋಂದಾಯಿತ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ಅಥವಾ ಇಮೇಲ್ ವಿಳಾಸದಿಂದ ಮರುಹೊಂದಿಸಿ",
   "Parent / Guardian Mobile Number or Email Address": "ಪೋಷಕರು / ರಕ್ಷಕರ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ಅಥವಾ ಇಮೇಲ್ ವಿಳಾಸ",
@@ -564,7 +565,7 @@
   "Could not reset password.": "ಪಾಸ್‌ವರ್ಡ್ ಮರುಹೊಂದಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
   "Verified account:": "ದೃಢೀಕರಿಸಿದ ಖಾತೆ:",
   "Verification Code (local):": "ದೃಢೀಕರಣ ಕೋಡ್ (ಸ್ಥಳೀಯ):",
-  "Verifying ShikshaLite Session…": "ಶಿಕ್ಷಾಲೈಟ್ ಸೆಷನ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+  "Verifying EduEase Session…": "ಎಡುಈಸ್ ಸೆಷನ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
   "Connecting to your school workspace": "ನಿಮ್ಮ ಶಾಲಾ ಕಾರ್ಯಕ್ಷೇತ್ರಕ್ಕೆ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ",
   "Go to Login": "ಲಾಗಿನ್‌ಗೆ ಹೋಗಿ",
   "Management Console": "ಆಡಳಿತ ಕನ್ಸೋಲ್",
@@ -581,7 +582,7 @@
   "Main Admin Portal": "ಮುಖ್ಯ ಆಡ್ಮಿನ್ ಪೋರ್ಟಲ್",
   "Open Legacy Prototype": "ಹಳೆಯ ಪ್ರೋಟೋಟೈಪ್ ತೆರೆಯಿರಿ",
   "Sign Out": "ಲಾಗ್ ಔಟ್",
-  "ShikshaLite Modules": "ಶಿಕ್ಷಾಲೈಟ್ ಮಾಡ್ಯೂಲ್‌ಗಳು",
+  "EduEase Modules": "ಎಡುಈಸ್ ಮಾಡ್ಯೂಲ್‌ಗಳು",
   "Command Center": "ಕಮಾಂಡ್ ಸೆಂಟರ್",
   "People & Directory": "ಸದಸ್ಯರು ಮತ್ತು ವಿವರಗಳು",
   "Academics & Daily": "ಶೈಕ್ಷಣಿಕ ಮತ್ತು ದೈನಂದಿನ",
@@ -801,7 +802,7 @@
   "Active Schools:": "ಸಕ್ರಿಯ ಶಾಲೆಗಳು:",
   "Tenant Isolation & Audits": "ಡೇಟಾ ಪ್ರತ್ಯೇಕತೆ ಮತ್ತು ಆಡಿಟ್",
   "Encrypted sessions & full activity audit trails": "ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಸೆಷನ್‌ಗಳು ಮತ್ತು ಸಂಪೂರ್ಣ ಚಟುವಟಿಕೆ ದಾಖಲೆಗಳು",
-  "Restricted to authorized ShikshaLite administrators.": "ಅಧಿಕೃತ ಶಿಕ್ಷಾಲೈಟ್ ನಿರ್ವಾಹಕರಿಗೆ ಮಾತ್ರ ಸೀಮಿತವಾಗಿದೆ.",
+  "Restricted to authorized EduEase administrators.": "ಅಧಿಕೃತ ಎಡುಈಸ್ ನಿರ್ವಾಹಕರಿಗೆ ಮಾತ್ರ ಸೀಮಿತವಾಗಿದೆ.",
   "Admin Sign In": "ಆಡ್ಮಿನ್ ಲಾಗಿನ್",
   "Enter your administrator credentials to continue": "ಮುಂದುವರೆಯಲು ನಿಮ್ಮ ನಿರ್ವಾಹಕ ವಿವರಗಳನ್ನು ನಮೂದಿಸಿ",
   "Username, Email, or Mobile": "ಯೂಸರ್‌ನೇಮ್, ಇಮೇಲ್ ಅಥವಾ ಮೊಬೈಲ್",
@@ -1222,7 +1223,7 @@
         localStorage.setItem(STORAGE_KEY, qp.toLowerCase());
         return qp.toLowerCase();
       }
-      const saved = (localStorage.getItem(STORAGE_KEY) || 'en').toLowerCase();
+      const saved = ((localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY)) || 'en').toLowerCase();
       if (['en', 'hi', 'kn'].includes(saved)) return saved;
     } catch (_) {}
     return 'en';
@@ -1308,7 +1309,7 @@
     document.documentElement.lang = clean;
     syncSwitcherButtons();
     applyToTree(document.body);
-    window.dispatchEvent(new CustomEvent('shikshalite:langchange', { detail: { lang: clean } }));
+    window.dispatchEvent(new CustomEvent('eduease:langchange', { detail: { lang: clean } }));
   }
 
   function startObserver() {

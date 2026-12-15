@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ShikshaLite by Rabsen — School Dashboard</title>
+  <title>EduEase by Rabsen — Campus Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="/static/eduease-monogram.svg" />
 
   <!-- Local-first Bootstrap 5.3.9 CSS (100% offline when vendor files exist; auto-falls back to jsDelivr CDN) -->
   <link id="bs-css" rel="stylesheet" href="/static/vendor/bootstrap.min.css"
         onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css';" />
   <link id="bi-css" rel="stylesheet" href="/static/vendor/bootstrap-icons.min.css"
         onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css';" />
-  <link rel="stylesheet" href="/static/dashboard.css?v=80" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=81" />
 </head>
 <body>
 
   <!-- Session Verification Overlay -->
   <div id="auth-overlay" class="position-fixed top-0 start-0 w-100 h-100 bg-dark text-white d-flex flex-column align-items-center justify-content-center p-4" style="z-index: 2000;">
-    <div class="sl-brand-mark mb-3" style="width: 52px; height: 52px; font-size: 1.2rem;">SL</div>
-    <h5 class="fw-bold mb-1">Verifying ShikshaLite Session…</h5>
+    <div class="sl-brand-mark mb-3 p-1" style="width: 56px; height: 56px;" data-no-i18n><svg class="ee-monogram-svg" viewBox="0 0 64 64" width="100%" height="100%" aria-label="EE" role="img"><path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="currentColor"/><path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="currentColor"/><circle cx="51.5" cy="13.5" r="3.2" fill="#fde047"/></svg></div>
+    <h5 class="fw-bold mb-1">Verifying EduEase Session…</h5>
     <p id="auth-overlay-msg" class="text-secondary small mb-3">Connecting to your school workspace</p>
     <div id="auth-overlay-actions" class="d-none d-flex gap-2">
       <button type="button" class="btn btn-primary btn-sm" onclick="window.location.reload()">Retry</button>
@@ -30,11 +31,11 @@
     <div class="container-fluid px-3 px-lg-4 gap-2">
       <!-- Brand & School Identity -->
       <a class="navbar-brand d-flex align-items-center gap-2 m-0 min-w-0" href="#" id="brand-reload-link">
-        <span class="sl-brand-mark" id="school-logo-mark" data-no-i18n>SL</span>
+        <span class="sl-brand-mark p-1" id="school-logo-mark" data-no-i18n><svg class="ee-monogram-svg" viewBox="0 0 64 64" width="100%" height="100%" aria-label="EE" role="img"><path d="M13 18h15v5.2H18.5v6.2h8.2v5H18.5v6.4H28V46H13V18z" fill="currentColor"/><path d="M35 18h16v5.2H40.5v6.2h8.8v5h-8.8v6.4H51V46H35V18z" fill="currentColor"/><circle cx="51.5" cy="13.5" r="3.2" fill="#fde047"/></svg></span>
         <span class="lh-sm min-w-0">
-          <span class="d-block fw-bold fs-6 text-dark text-truncate" id="header-school-name" style="max-width: 260px;">ShikshaLite</span>
+          <span class="d-block fw-bold fs-6 text-dark text-truncate" id="header-school-name" style="max-width: 260px;">EduEase</span>
           <span class="d-block text-muted text-truncate" style="font-size: 0.72rem;">
-            ShikshaLite by Rabsen • <span id="header-udise" class="font-monospace">UDISE: —</span>
+            EduEase by Rabsen • <span id="header-udise" class="font-monospace">UDISE: —</span>
           </span>
         </span>
       </a>
@@ -883,7 +884,7 @@
         <div class="modal-body">
           <label class="form-label small fw-semibold">Certificate Serial Number *</label>
           <div class="input-group mb-3">
-            <input type="text" class="form-control font-monospace" id="verify-serial-input" required placeholder="SL-BF-2026-0001-1" />
+            <input type="text" class="form-control font-monospace" id="verify-serial-input" required placeholder="EE-BF-2026-0001-1" />
             <button type="submit" class="btn btn-success fw-semibold">Verify</button>
           </div>
           <div id="verify-cert-result"></div>
@@ -1530,7 +1531,7 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body small">
-          This restores both <strong>Teacher View</strong> and <strong>Student View</strong> section levels, Student Details field visibility, and Grade-Only Privacy settings back to ShikshaLite’s recommended defaults.
+          This restores both <strong>Teacher View</strong> and <strong>Student View</strong> section levels, Student Details field visibility, and Grade-Only Privacy settings back to EduEase’s recommended defaults.
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
@@ -2475,7 +2476,7 @@
           </div>
           <div class="col-12">
             <div class="alert alert-light border py-2 px-3 small mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
-              <span><i class="bi bi-envelope-check text-primary me-1"></i>Need to reach the product team directly? <strong>Email only:</strong> <span class="font-monospace fw-bold" id="sup-modal-email-label">support@shikshalite.in</span></span>
+              <span><i class="bi bi-envelope-check text-primary me-1"></i>Need to reach the product team directly? <strong>Email only:</strong> <span class="font-monospace fw-bold" id="sup-modal-email-label">support@eduease.in</span></span>
             </div>
           </div>
         </div>
@@ -2528,7 +2529,7 @@
 
   <script src="/static/vendor/bootstrap.bundle.min.js"
           onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js';document.head.appendChild(s);"></script>
-  <script src="/static/i18n.js?v=80"></script>
-  <script src="/static/app.js?v=80"></script>
+  <script src="/static/i18n.js?v=81"></script>
+  <script src="/static/app.js?v=81"></script>
 </body>
 </html>

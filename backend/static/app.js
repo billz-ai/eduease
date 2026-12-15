@@ -2,7 +2,8 @@
   'use strict';
 
   const API_BASE = '/api/v1';
-  const AUTH_KEY = 'shikshalite_auth_session';
+  const AUTH_KEY = 'eduease_auth_session';
+  const LEGACY_AUTH_KEY = 'shikshalite_auth_session';
 
   const state = {
     session: null,
@@ -291,7 +292,7 @@
   function getToken() {
     if (state.session && state.session.token) return state.session.token;
     try {
-      const raw = localStorage.getItem(AUTH_KEY);
+      const raw = localStorage.getItem(AUTH_KEY) || localStorage.getItem(LEGACY_AUTH_KEY);
       return raw ? (JSON.parse(raw)?.token || '') : '';
     } catch {
       return '';
@@ -399,7 +400,7 @@
     headers['X-Actor-View'] = state.roleView;
     const res = await fetch(`${API_BASE}${path}`, { cache: 'no-store', ...options, headers });
     if (res.status === 401) {
-      localStorage.removeItem(AUTH_KEY);
+      localStorage.removeItem(AUTH_KEY); localStorage.removeItem(LEGACY_AUTH_KEY);
       window.location.replace(loginUrlFor(state.session?.role || 'management'));
       throw new Error('Session expired');
     }
@@ -430,7 +431,7 @@
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.status === 401 || res.status === 403) {
-        localStorage.removeItem(AUTH_KEY);
+        localStorage.removeItem(AUTH_KEY); localStorage.removeItem(LEGACY_AUTH_KEY);
         window.location.replace(loginUrlFor(urlRole || 'management'));
         return;
       }
@@ -477,7 +478,7 @@
     } catch (err) {
       const msg = document.getElementById('auth-overlay-msg');
       const acts = document.getElementById('auth-overlay-actions');
-      if (msg) msg.textContent = err.message || 'Could not reach ShikshaLite API.';
+      if (msg) msg.textContent = err.message || 'Could not reach EduEase API.';
       if (acts) acts.classList.remove('d-none');
     }
   }
@@ -559,7 +560,7 @@
 
     refreshLiveGreetings();
 
-    const schoolLabel = sc ? (sc.short_name || sc.name || 'ShikshaLite') : 'ShikshaLite';
+    const schoolLabel = sc ? (sc.short_name || sc.name || 'EduEase') : 'EduEase';
     if (nameEl) nameEl.textContent = schoolLabel;
     if (udiseEl && sc) udiseEl.textContent = `UDISE: ${sc.udise || '—'}`;
     if (userEl && sess) {
@@ -1540,7 +1541,7 @@
               <span class="sl-hero-glass-pill sl-live-greeting d-inline-flex align-items-center gap-1 mb-2">
                 ${renderGreetingInnerHtml()}
               </span>
-              <h3 class="fw-bold mb-1">${esc(state.school?.name || 'ShikshaLite School')}</h3>
+              <h3 class="fw-bold mb-1">${esc(state.school?.name || 'EduEase Campus')}</h3>
               <div class="small opacity-75">
                 Active Class <strong>${esc(state.activeGrade)}</strong> • ${esc(state.school?.short_name || '')} • ${todayIso()}
               </div>
@@ -1627,7 +1628,7 @@
             <span class="sl-hero-glass-pill sl-live-greeting d-inline-flex align-items-center gap-1 mb-2">
               ${renderGreetingInnerHtml()}
             </span>
-            <h3 class="fw-bold mb-1">${esc(state.school?.name || 'ShikshaLite School')}</h3>
+            <h3 class="fw-bold mb-1">${esc(state.school?.name || 'EduEase Campus')}</h3>
             <div class="small opacity-75">
               ${esc(state.school?.branch || 'Main Campus')} • UDISE <strong>${esc(state.school?.udise || '—')}</strong> • Active Class <strong>${esc(state.activeGrade)}</strong> • ${todayIso()}
             </div>
@@ -5586,7 +5587,7 @@
   }
 
   function buildSupportMailtoUrl(email, subject, body) {
-    return `mailto:${encodeURIComponent(email || 'support@shikshalite.in')}?subject=${encodeURIComponent(subject || 'ShikshaLite Support')}&body=${encodeURIComponent(body || '')}`;
+    return `mailto:${encodeURIComponent(email || 'support@eduease.in')}?subject=${encodeURIComponent(subject || 'EduEase Support')}&body=${encodeURIComponent(body || '')}`;
   }
 
   function supportAttachmentDownloadUrl(attId) {
@@ -5610,7 +5611,7 @@
 
   function viewSupportCenter() {
     const sd = state.supportData;
-    const supportEmail = sd?.support_email || 'support@shikshalite.in';
+    const supportEmail = sd?.support_email || 'support@eduease.in';
     const sum = sd?.summary || { total: 0, open: 0, in_review: 0, resolved: 0, feedback: 0, suggestions: 0, bugs: 0 };
     const tickets = Array.isArray(sd?.tickets) ? sd.tickets : [];
     const fType = state.supportFilterType || 'ALL';
@@ -5643,7 +5644,7 @@
 
     const directMailHref = buildSupportMailtoUrl(
       supportEmail,
-      `[ShikshaLite Support] ${state.school?.short_name || 'Campus'} (${instBadge}) — ${roleLabel}`,
+      `[EduEase Support] ${state.school?.short_name || 'Campus'} (${instBadge}) — ${roleLabel}`,
       `Institution: ${state.school?.name || ''}\nInstitution Type: ${instBadge}\nPortal Role: ${roleLabel}\nName: ${state.session?.display_name || ''}\n\nMessage:\n`
     );
 
@@ -5823,14 +5824,14 @@
     const emEl = document.getElementById('sup-email');
     if (emEl) emEl.value = state.session?.meta?.email || state.session?.meta?.username || '';
     const lbl = document.getElementById('sup-modal-email-label');
-    if (lbl) lbl.textContent = state.supportData?.support_email || 'support@shikshalite.in';
+    if (lbl) lbl.textContent = state.supportData?.support_email || 'support@eduease.in';
     renderSelectedFilesBadges('sup-files-preview', [], () => {});
     showModal('supportTicketModal');
   }
 
   function renderSupportDetailModalBody(ticket) {
     if (!ticket) return;
-    const supportEmail = ticket.support_email || state.supportData?.support_email || 'support@shikshalite.in';
+    const supportEmail = ticket.support_email || state.supportData?.support_email || 'support@eduease.in';
     document.getElementById('sup-comment-ticket-id').value = String(ticket.id);
     document.getElementById('sup-det-title').innerHTML = `<i class="bi bi-life-preserver text-primary me-2"></i>${esc(ticket.ticket_code)} — ${esc(ticket.subject)}`;
     document.getElementById('sup-det-subtitle').textContent = `${ticket.ticket_type.replace('_', ' ')} • ${ticket.status} • Submitted by ${ticket.reporter_name} (${ticket.reporter_role}) on ${ticket.created_at_fmt || ''}`;
@@ -6124,7 +6125,7 @@
         </div>
 
         <div class="d-flex justify-content-between align-items-end pt-3 mt-3 border-top small text-muted">
-          <div>ShikshaLite by Rabsen • Confidential Management Weekly Brief</div>
+          <div>EduEase by Rabsen • Confidential Management Weekly Brief</div>
           <div class="text-end"><div class="border-top border-dark pt-1 px-4 fw-bold text-dark">Principal / Head of Institution</div></div>
         </div>
       </div>
@@ -6863,7 +6864,7 @@
     w.document.write(`<!doctype html><html><head><title>Fee Slip - ${esc(stu.full_name)}</title>
       <style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a} .card{border:1px solid #cbd5e1;border-radius:12px;padding:20px} .row{display:flex;justify-content:space-between;margin:8px 0}</style></head>
       <body><div class="card">
-        <h3 style="margin:0">${esc(sc.name || 'ShikshaLite School')}</h3>
+        <h3 style="margin:0">${esc(sc.name || 'EduEase Campus')}</h3>
         <div style="font-size:12px;color:#475569;margin-bottom:14px">UDISE: ${esc(sc.udise || '')} • Date: ${todayIso()}</div>
         <div class="row"><span>Student:</span><strong>${esc(stu.full_name)} (Roll #${esc(stu.roll_no)})</strong></div>
         <div class="row"><span>Class:</span><strong>${esc(stu.grade)}</strong></div><hr/>
@@ -6891,7 +6892,7 @@
     if (!cert) return;
     state.previewCert = cert;
     const p = cert.payload || {};
-    const verifyPayload = `SHIKSHALITE|CERT|${cert.serial_no}|${p.school_udise || state.school?.udise || ''}|${cert.student_name}|${cert.cert_type}|${cert.issued_date}`;
+    const verifyPayload = `EDUEASE|CERT|${cert.serial_no}|${p.school_udise || state.school?.udise || ''}|${cert.student_name}|${cert.cert_type}|${cert.issued_date}`;
     const qrSrc = qrToSvgDataUrl(verifyPayload);
 
     document.getElementById('preview-cert-title').innerHTML = `<i class="bi bi-file-earmark-check text-primary me-2"></i>${esc(certTypeLabel(cert.cert_type))} — ${esc(cert.serial_no)}`;
@@ -6933,7 +6934,7 @@
             <div class="small text-muted">
               <div class="fw-bold text-dark">Offline Tamper-Evident QR</div>
               <div>Scan or verify serial <span class="font-monospace fw-bold">${esc(cert.serial_no)}</span></div>
-              <div>Generated via ShikshaLite by Rabsen</div>
+              <div>Generated via EduEase by Rabsen</div>
             </div>
           </div>
           <div class="text-center">
@@ -7406,7 +7407,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `shikshalite_activity_logs_${todayIso()}.csv`;
+      a.download = `eduease_activity_logs_${todayIso()}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -8439,7 +8440,7 @@
     document.getElementById('btn-open-new-support')?.addEventListener('click', openNewSupportModal);
     document.querySelectorAll('.btn-sup-empty-new').forEach((b) => b.addEventListener('click', openNewSupportModal));
     document.getElementById('btn-copy-support-email')?.addEventListener('click', async (e) => {
-      const em = e.currentTarget.dataset.email || 'support@shikshalite.in';
+      const em = e.currentTarget.dataset.email || 'support@eduease.in';
       try {
         await navigator.clipboard.writeText(em);
         showToast(`Copied product team email: ${em}`);
@@ -9090,7 +9091,7 @@
     document.getElementById('btn-sign-out')?.addEventListener('click', async () => {
       const role = state.session?.role || 'management';
       try { await api('/auth/logout', { method: 'POST' }); } catch {}
-      localStorage.removeItem(AUTH_KEY);
+      localStorage.removeItem(AUTH_KEY); localStorage.removeItem(LEGACY_AUTH_KEY);
       window.location.replace(loginUrlFor(role));
     });
 

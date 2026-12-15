@@ -1,7 +1,7 @@
 @echo off
-title ShikshaLite by Rabsen (Zero-Build Local Server)
+title EduEase by Rabsen (Zero-Build Local Server)
 set USE_BOOTSTRAP_DASHBOARD=true
-echo Starting ShikshaLite Zero-Build FastAPI Server on http://localhost:8000 ...
+echo Starting EduEase Zero-Build FastAPI Server on http://localhost:8000 ...
 echo   Marketing Site : http://localhost:8000/
 echo   Admin Login    : http://localhost:8000/login/admin
 echo   Mgmt Login     : http://localhost:8000/login/management
