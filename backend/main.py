@@ -5664,7 +5664,7 @@ def role_based_login(payload: AuthLoginRequest):
         # 2. SCHOOL MANAGEMENT LOGIN (supports both /{slug}/login/management and generic /login/management)
         if role == "management":
             if not ident or not secret:
-                raise HTTPException(status_code=400, detail="Enter your Management Username (e.g. principal@school-domain) and Password.")
+                raise HTTPException(status_code=400, detail="Enter your Management Username (e.g. principal@institution-domain) and Password.")
             domain_school = _resolve_school_from_domain_username(cur, ident)
             if slug_school and domain_school and domain_school["id"] != slug_school["id"]:
                 domain_school = None
@@ -5712,7 +5712,7 @@ def role_based_login(payload: AuthLoginRequest):
             if not user:
                 if slug_school:
                     raise HTTPException(status_code=401, detail=f"Invalid Management credentials for {slug_school['short_name']}.")
-                raise HTTPException(status_code=401, detail="Invalid Management username (with school domain) or password.")
+                raise HTTPException(status_code=401, detail="Invalid Management username (with institution domain) or password.")
 
             cur.execute("SELECT * FROM schools WHERE id = %s;", (user["school_id"],))
             school = cur.fetchone()
@@ -5755,7 +5755,7 @@ def role_based_login(payload: AuthLoginRequest):
         # 3. TEACHER LOGIN (supports both /{slug}/login/teacher and generic /login/teacher)
         if role == "teacher":
             if not ident or not secret:
-                raise HTTPException(status_code=400, detail="Enter your Teacher Username (e.g. t-01@school-domain) and Password.")
+                raise HTTPException(status_code=400, detail="Enter your Teacher Username (e.g. t-01@institution-domain) and Password.")
             domain_school = _resolve_school_from_domain_username(cur, ident)
             if slug_school and domain_school and domain_school["id"] != slug_school["id"]:
                 domain_school = None
@@ -5813,7 +5813,7 @@ def role_based_login(payload: AuthLoginRequest):
             if not user:
                 if slug_school:
                     raise HTTPException(status_code=401, detail=f"Invalid Teacher credentials for {slug_school['short_name']}.")
-                raise HTTPException(status_code=401, detail="Invalid Teacher username (with school domain) or password.")
+                raise HTTPException(status_code=401, detail="Invalid Teacher username (with institution domain) or password.")
 
             if not matched_teacher and user.get("subject_id"):
                 cur.execute("SELECT * FROM teachers WHERE id = %s;", (user["subject_id"],))
@@ -6017,7 +6017,7 @@ def request_password_reset(payload: ForgotPasswordRequest):
             if not matched_user:
                 raise HTTPException(
                     status_code=404,
-                    detail=f"No {role.title()} account matched that school-domain username or registered mobile number.",
+                    detail=f"No {role.title()} account matched that institution-domain username or registered mobile number.",
                 )
 
         else:
