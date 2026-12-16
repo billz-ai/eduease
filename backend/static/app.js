@@ -7748,18 +7748,21 @@
     if (cnt) cnt.textContent = `${res.valid_rows || 0} valid of ${res.total_rows || 0} row(s)`;
     tbl.innerHTML = `
       <thead class="table-light">
-        <tr><th>#</th><th>Full Name *</th><th>Roll / Reg No</th><th>Class / Batch</th><th>Phone</th><th>Email</th></tr>
+        <tr><th>#</th><th>Full Name *</th><th>Roll / Reg No</th><th>DOB</th><th>Mobile</th><th>Parents</th></tr>
       </thead>
       <tbody>
-        ${rows.map((r, i) => `
+        ${rows.map((r, i) => {
+          const parents = [r.father_name && `F: ${r.father_name}`, r.mother_name && `M: ${r.mother_name}`].filter(Boolean).join(' • ');
+          return `
           <tr>
             <td class="text-muted font-monospace">${i + 1}</td>
             <td class="fw-semibold ${r.full_name ? 'text-dark' : 'text-danger'}">${esc(r.full_name || '(Missing Name)')}</td>
             <td class="font-monospace small">${esc(r.roll_no || '(Auto)')}</td>
-            <td class="small">${esc(r.grade || state.activeGrade)}</td>
+            <td class="font-monospace small">${esc(r.dob || '—')}</td>
             <td class="font-monospace small">${esc(r.phone || '—')}</td>
-            <td class="small text-truncate" style="max-width:160px;">${esc(r.email || '—')}</td>
-          </tr>`).join('')}
+            <td class="small text-truncate" style="max-width:200px;">${esc(parents || r.email || '—')}</td>
+          </tr>`;
+        }).join('')}
       </tbody>`;
     box.classList.remove('d-none');
   }

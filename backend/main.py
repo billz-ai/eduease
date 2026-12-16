@@ -4447,7 +4447,7 @@ def _clean_list_line_to_student(line: str) -> Optional[dict]:
                 nk = _normalize_csv_header(k)
                 if nk in STUDENT_KNOWN_HEADERS and v.strip():
                     rec[nk] = v.strip()
-        if rec.get("full_name") or rec.get("student_name") or rec.get("name"):
+        if any(rec.get(k) for k in ("full_name", "student_name", "name", "candidate_name", "pupil_name", "learner_name", "name_of_student", "name_of_the_student", "student_full_name")):
             return rec
 
     for sep in ("\t", "|", ","):
@@ -4705,9 +4705,176 @@ def _parse_docx_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
         raise HTTPException(status_code=400, detail=f"Failed to parse Word document: {str(exc)[:160]}")
 
 
-def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
-    """Extract tables and text lines from a PDF using pdfplumber -> pypdf fallback."""
+_KV_LABEL_SPECS = [
+    ("full_name",      r"name\s+of\s+(?:the\s+)?(?:student|candidate)|candidate\s*name|student\s*full\s*name|student\s*name|pupil\s*name|full\s*name"),
+    ("sl_no",          r"sl\.?\s*no\.?|sr\.?\s*no\.?|s\.?\s*no\.?"),
+    ("sats_no",        r"sats(?:\s*(?:no|number|id))?"),
+    ("roll_no",        r"register\s*(?:no|number)|registration\s*(?:no|number)|reg\.?\s*no\.?|roll\s*(?:no|number)|admission\s*(?:no|number)|usn"),
+    ("father_name",    r"father(?:'?s)?\s*name"),
+    ("mother_name",    r"mother(?:'?s)?\s*name"),
+    ("guardian_name",  r"guardian(?:'?s)?\s*name"),
+    ("father_phone",   r"father(?:'?s)?\s*(?:mobile|phone|contact)(?:\s*(?:no|number))?"),
+    ("mother_phone",   r"mother(?:'?s)?\s*(?:mobile|phone|contact)(?:\s*(?:no|number))?"),
+    ("parent_phone",   r"parent(?:'?s)?\s*(?:mobile|phone|contact)(?:\s*(?:no|number))?"),
+    ("guardian_phone", r"guardian(?:'?s)?\s*(?:mobile|phone|contact)(?:\s*(?:no|number))?"),
+    ("student_phone",  r"student\s*(?:mobile|phone|contact)(?:\s*(?:no|number))?|mobile\s*number|mobile\s*no\.?|phone\s*number|phone\s*no\.?|contact\s*(?:no|number)|mobile"),
+    ("dob",            r"date\s*of\s*birth|d\.?\s*o\.?\s*b\.?|birth\s*date"),
+    ("parent_email",   r"(?:parent|guardian)(?:'?s)?\s*e?-?mail(?:\s*(?:id|address))?"),
+    ("email",          r"(?:student\s*)?e?-?mail(?:\s*(?:id|address))?"),
+    ("stream",         r"stream"),
+    ("combination",    r"combination"),
+    ("lang_1",         r"lang(?:uage)?\s*1|first\s*language"),
+    ("lang_2",         r"lang(?:uage)?\s*2|second\s*language"),
+    ("address_line1",  r"residential\s*address|address"),
+    ("city",           r"city|town"),
+    ("pincode",        r"pin\s*code|pincode"),
+    ("grade",          r"class\s*(?:&|/|and)?\s*section|batch|class|grade|course|semester"),
+    ("_ignore",        r"religion\s*/?\s*caste|religion|caste|category|medium|gender|sex|exam\s*fees|practical\s*fees|markscard\s*fees|marks\s*card\s*fees|total\s*fees|fees|college\s*details|school\s*details|total\s*number\s*of[^:]*|grand\s*total|report\s*generated(?:\s*date)?|page"),
+]
+
+_KV_MASTER_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(f"(?P<k{i}>{pat})" for i, (_, pat) in enumerate(_KV_LABEL_SPECS)) + r")\s*[:=]",
+    re.IGNORECASE,
+)
+_KV_GROUP_FIELD = {f"k{i}": field for i, (field, _) in enumerate(_KV_LABEL_SPECS)}
+
+_KV_STOP_LINE_RE = re.compile(
+    r"^(?:page\s*[-:]?\s*\d+|report\s+generated|principal\s+seal|grand\s+total|"
+    r"total\s+number\s+of|government\s+of|karnataka\s+school|student\s+registration\s+report|"
+    r"college\s+details|\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?$|"
+    r"(?:economics|accountancy|business\s*studies|busi\.?\s*studies|computer[\s\-]*sc|physics|chemistry|mathematics|biology|statistics|history|sociology|political\s*science|psychology|electronics|basic\s*maths)(?:\s+|$))",
+    re.IGNORECASE,
+)
+
+
+def _extract_kv_student_records(raw_lines: list[str]) -> tuple[list[str], list[tuple[int, dict]]]:
+    """
+    Parse structured key-value / card-block student registration reports
+    (e.g. KSEAB II PUC Student Registration Reports, SATS exports, board forms)
+    where each student spans multiple lines with labels like:
+      SL.NO, CANDIDATE NAME, SATS, FATHER NAME, MOTHER NAME, DOB, MOBILE NUMBER, STREAM, LANG 1/2.
+    """
+    segments: list[str] = []
+    for raw in (raw_lines or []):
+        if not raw:
+            continue
+        for sub in str(raw).splitlines():
+            for piece in sub.split("|"):
+                cleaned = " ".join(piece.replace("\xa0", " ").split()).strip()
+                if cleaned:
+                    segments.append(cleaned)
+
+    if not segments:
+        return [], []
+
+    kv_hits = 0
+    has_name_label = False
+    for seg in segments:
+        for m in _KV_MASTER_RE.finditer(seg):
+            fld = _KV_GROUP_FIELD[m.lastgroup]
+            if fld == "full_name":
+                has_name_label = True
+            if fld in ("full_name", "father_name", "mother_name", "dob", "student_phone", "sl_no", "sats_no"):
+                kv_hits += 1
+    if not has_name_label or kv_hits < 3:
+        return [], []
+
+    records: list[dict] = []
+    cur: dict[str, str] = {}
+    last_field: Optional[str] = None
+    last_was_empty = False
+
+    def _finalize():
+        nonlocal cur
+        if cur.get("full_name"):
+            records.append(cur)
+        cur = {}
+
+    for seg in segments:
+        if _KV_STOP_LINE_RE.match(seg):
+            last_field = None
+            last_was_empty = False
+            continue
+
+        matches = list(_KV_MASTER_RE.finditer(seg))
+        if not matches:
+            if last_field and last_field != "_ignore":
+                if last_was_empty:
+                    cur[last_field] = seg
+                    last_was_empty = False
+                elif last_field in ("full_name", "father_name", "mother_name", "guardian_name", "address_line1"):
+                    if not re.fullmatch(r"[\d/.\-:]+", seg) and len(seg) <= 60:
+                        cur[last_field] = f"{cur.get(last_field, '')} {seg}".strip()
+            continue
+
+        for idx, m in enumerate(matches):
+            fld = _KV_GROUP_FIELD[m.lastgroup]
+            v_start = m.end()
+            v_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(seg)
+            val = seg[v_start:v_end].strip(" |-;,:")
+
+            if fld == "sl_no" and (cur.get("full_name") or cur.get("sl_no")):
+                _finalize()
+            elif fld == "full_name" and cur.get("full_name"):
+                _finalize()
+
+            if fld == "_ignore":
+                last_field = "_ignore"
+                last_was_empty = False
+                continue
+
+            if val:
+                cur[fld] = val
+                last_field = fld
+                last_was_empty = False
+            else:
+                last_field = fld
+                last_was_empty = True
+
+    _finalize()
+    if not records:
+        return [], []
+
+    out_rows: list[tuple[int, dict]] = []
+    headers_seen: list[str] = []
+    for idx, r in enumerate(records, start=1):
+        rec = dict(r)
+        if not rec.get("roll_no") and rec.get("sl_no"):
+            m_num = re.search(r"(\d+)", str(rec["sl_no"]))
+            if m_num:
+                rec["roll_no"] = f"{int(m_num.group(1)):02d}"
+        for pcol in ("student_phone", "father_phone", "mother_phone", "parent_phone", "guardian_phone"):
+            if rec.get(pcol):
+                dig = re.sub(r"\D+", "", rec[pcol])
+                rec[pcol] = dig[-10:] if len(dig) >= 10 else dig[:15]
+        if rec.get("dob"):
+            m_d = re.search(r"(\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{8})", rec["dob"])
+            if m_d:
+                rec["dob"] = m_d.group(1)
+        l1 = (rec.pop("lang_1", "") or "").strip()
+        l2 = (rec.pop("lang_2", "") or "").strip()
+        if not rec.get("second_language"):
+            if l1.upper() == "ENGLISH" and l2:
+                rec["second_language"] = l2.title()
+            elif l2.upper() == "ENGLISH" and l1:
+                rec["second_language"] = l1.title()
+            elif l2:
+                rec["second_language"] = l2.title()
+        if rec.get("stream"):
+            rec["stream"] = rec["stream"].strip().title()
+        for k in rec.keys():
+            if k not in headers_seen:
+                headers_seen.append(k)
+        out_rows.append((idx, rec))
+        if len(out_rows) >= MAX_CSV_IMPORT_ROWS:
+            break
+    return headers_seen, out_rows
+
+
+def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str], list[str]]:
+    """Extract flat tables, raw cell-level lines (preserving newlines), and text lines from PDF."""
     table_rows: list[list[str]] = []
+    raw_cell_lines: list[str] = []
     text_lines: list[str] = []
 
     try:
@@ -4716,6 +4883,9 @@ def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
             for page in pdf.pages:
                 for tbl in (page.extract_tables() or []):
                     for row in (tbl or []):
+                        for c in (row or []):
+                            if c is not None and str(c).strip():
+                                raw_cell_lines.append(str(c))
                         cells = [_cell_to_str(c) for c in (row or [])]
                         if any(cells):
                             table_rows.append(cells)
@@ -4724,7 +4894,7 @@ def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
                     cl = _cell_to_str(ln)
                     if cl:
                         text_lines.append(cl)
-        return table_rows, text_lines
+        return table_rows, text_lines, raw_cell_lines
     except ImportError:
         pass
     except Exception:
@@ -4739,7 +4909,7 @@ def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
                 cl = _cell_to_str(ln)
                 if cl:
                     text_lines.append(cl)
-        return table_rows, text_lines
+        return table_rows, text_lines, raw_cell_lines
     except ImportError:
         raise HTTPException(
             status_code=500,
@@ -4747,7 +4917,6 @@ def _parse_pdf_bytes(raw_bytes: bytes) -> tuple[list[list[str]], list[str]]:
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read PDF file: {str(exc)[:160]}")
-
 
 def _extract_student_rows_from_input(
     csv_text: Optional[str] = "",
@@ -4804,6 +4973,10 @@ def _extract_student_rows_from_input(
 
         if ext == ".docx":
             tbl_rows, para_lines = _parse_docx_bytes(raw_bytes)
+            kv_source = [c for r in tbl_rows for c in r if c] + list(para_lines)
+            hdrs, rows = _extract_kv_student_records(kv_source)
+            if rows:
+                return "WORD (.docx — Structured Report)", hdrs, rows
             hdrs, rows = _matrix_to_student_rows(tbl_rows) if tbl_rows else ([], [])
             if not rows and para_lines:
                 line_mat = [[ln] for ln in para_lines]
@@ -4813,7 +4986,14 @@ def _extract_student_rows_from_input(
             return "WORD (.docx)", hdrs, rows
 
         if ext == ".pdf":
-            tbl_rows, text_lines = _parse_pdf_bytes(raw_bytes)
+            tbl_rows, text_lines, raw_cell_lines = _parse_pdf_bytes(raw_bytes)
+            # Priority 1: Structured key-value / card registration reports (e.g. KSEAB II PUC, SATS, Board PDFs)
+            hdrs, rows = _extract_kv_student_records(raw_cell_lines) if raw_cell_lines else ([], [])
+            if not rows and text_lines:
+                hdrs, rows = _extract_kv_student_records(text_lines)
+            if rows:
+                return "PDF (.pdf — Registration Report)", hdrs, rows
+            # Priority 2: Standard tabular PDF roster
             hdrs, rows = _matrix_to_student_rows(tbl_rows) if tbl_rows else ([], [])
             if not rows and text_lines:
                 split_mat = []
@@ -4842,6 +5022,9 @@ def _extract_student_rows_from_input(
     if len(raw_txt.encode("utf-8")) > MAX_CSV_IMPORT_BYTES:
         raise HTTPException(status_code=413, detail="Pasted text is too large (max 2 MB).")
 
+    hdrs, rows = _extract_kv_student_records(raw_txt.splitlines())
+    if rows:
+        return ("Structured Report Text" if not fname else f"Report ({fname})"), hdrs, rows
     parsed_mat = [row for row in csv.reader(io.StringIO(raw_txt)) if any(str(c or "").strip() for c in row)]
     hdrs, rows = _matrix_to_student_rows(parsed_mat)
     if not rows:
@@ -7769,13 +7952,17 @@ def preview_bulk_import_students(
         full_name = clean_text(_pick_csv_val(r, ("full_name", "student_name", "name", "candidate_name", "pupil_name", "learner_name", "student", "name_of_student", "name_of_the_student", "student_full_name")), 120)
         if len(full_name) >= 2:
             valid_count += 1
-        if len(preview_rows) < 8:
+        if len(preview_rows) < 15:
+            dob_preview = _pick_csv_val(r, ("dob", "date_of_birth", "dob_ddmmyyyy", "birth_date"))
             preview_rows.append({
                 "row": row_num,
                 "full_name": full_name,
                 "roll_no": _pick_csv_val(r, ("roll_no", "roll", "roll_number", "rollno", "reg_no", "register_no", "register_number", "registration_no", "usn", "admission_no"))[:10] or "(Auto)",
                 "grade": clean_text(_pick_csv_val(r, ("grade", "class", "class_section", "section_label", "batch", "pu_class", "puc_class", "program", "semester", "course_batch", "class_batch")) or (payload.default_grade or ""), 60),
+                "dob": dob_preview,
                 "phone": _pick_csv_val(r, ("student_phone", "student_mobile", "student_mobile_no", "student_mobile_number", "student_contact", "mobile_no", "mobile_number", "father_phone", "mother_phone", "guardian_phone", "parent_phone", "phone", "mobile", "contact", "contact_no")),
+                "father_name": clean_text(_pick_csv_val(r, ("father_name", "father")), 120),
+                "mother_name": clean_text(_pick_csv_val(r, ("mother_name", "mother")), 120),
                 "email": _pick_csv_val(r, ("email", "email_address", "student_email", "student_email_address", "login_email", "parent_email")),
             })
     return {
@@ -7911,7 +8098,7 @@ def bulk_import_students(
                 commute_mode = clean_text(_pick_csv_val(r, ("commute_mode", "transport", "transport_mode")), 60)
                 commute_details = clean_text(_pick_csv_val(r, ("commute_details", "route", "bus_route")), 240)
                 raw_parent_phone = clean_phone(_pick_csv_val(r, ("parent_phone",))[:15]) or ("" if ed_level in ("PU_COLLEGE", "DEGREE_COLLEGE") else generic_phone)
-                primary_phone = raw_parent_phone or father_phone or mother_phone or guardian_phone or ""
+                primary_phone = raw_parent_phone or father_phone or mother_phone or guardian_phone or stu_phone or ""
                 primary_parent = clean_text(_pick_csv_val(r, ("parent_name",)), 120) or father_name or mother_name or guardian_name or None
 
                 if ed_level in ("K10_SCHOOL", "COMPOSITE"):
@@ -7944,7 +8131,7 @@ def bulk_import_students(
                             student_phone = COALESCE(NULLIF(%s, ''), student_phone),
                             parent_phone = COALESCE(NULLIF(%s, ''), parent_phone),
                             parent_name = COALESCE(%s, parent_name),
-                            email = COALESCE(NULLIF(%s, ''), email),
+                            email = CASE WHEN NULLIF(%s, '') IS NOT NULL THEN %s WHEN LOWER(COALESCE(email, '')) LIKE 'sl.no.%%' THEN '' ELSE email END,
                             parent_email = COALESCE(NULLIF(%s, ''), parent_email),
                             admission_date = COALESCE(NULLIF(%s, ''), admission_date),
                             dob = COALESCE(NULLIF(%s, ''), dob),
@@ -7969,7 +8156,7 @@ def bulk_import_students(
                         """,
                         (
                             full_name, stu_phone, primary_phone, primary_parent,
-                            stu_email, parent_email,
+                            stu_email, stu_email, parent_email,
                             admission_date, dob, address_line1, address_line2, city, state_name, pincode,
                             father_name, father_phone, father_occupation,
                             mother_name, mother_phone, mother_occupation,
